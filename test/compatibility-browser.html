@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>microMap ES module compatibility checks</title>
+<style>
+  body { margin: 20px; font: 15px system-ui, sans-serif; color: #233948; }
+  #map { width: 640px; height: 400px; background: #eaf0f3; }
+</style>
+<h1>MapLibre-shaped API checks</h1>
+<p>Local ES module and synthetic data. See <code>docs/compatibility.md</code> for the scope of each check.</p>
+<div id="map"></div>
+<pre id="result" role="status">RUNNING</pre>
+<script type="module">
+  const result = document.querySelector('#result');
+  const container = document.querySelector('#map');
+  const center = [11.575, 48.137];
+  const point = (id, coordinates = center) => ({
+    type: 'Feature', id, properties: { name: 'Rathaus', code: 'place-' + id },
+    geometry: { type: 'Point', coordinates }
+  });
+  const style = () => ({
+    version: 8, name: 'original', center, zoom: 12,
+    sources: { places: { type: 'geojson', data: point(7) } },
+    layers: [{ id: 'dot', type: 'circle', source: 'places', paint: { 'circle-radius': 10 } }]
+  });
+  const checks = [];
+  function assert(value, message) {
+    if (!value) throw new Error(message);
+  }
+  async function drawn(map) {
+    const deadline = performance.now() + 4000;
+    do {
+      await new Promise(requestAnimationFrame);
+      if (performance.now() > deadline) throw new Error('Pending render');
+    } while (!map.areTilesLoaded());
+  }
+  async function check(name, run, options = {}) {
+    const errors = [];
+    let map, timer;
+    try {
+      map = new api.Map({ container, style: style(), attributionControl: false, worker: false,
+        webgl: false, pixelRatio: 1, ...options });
+      map.on('error', event => errors.push(event.error.message));
+      const deadline = new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Timed out waiting for map events')), 5000);
+      });
+      await Promise.race([run(map), deadline]);
+      assert(!errors.length, errors.join(', '));
+      checks.push('PASS ' + name);
+    } catch (error) {
+      checks.push('FAIL ' + name + ' — ' + error.message);
+    } finally {
+      clearTimeout(timer);
+      map?.remove();
+      result.textContent = checks.join('\n');
+    }
+  }
+
+  let api;
+  try {
+    api = await import('../dist/micromap.mjs');
+    await check('Lifecycle', async map => {
+      const events = [];
+      for (const type of ['style.load', 'load', 'idle']) map.on(type, event => events.push(event.type));
+      const idle = await map.once('idle');
+      assert(events.join() === 'style.load,load,idle' && idle.target === map, 'Unexpected order ' + events);
+      assert(map.isStyleLoaded() && map.loaded() && map.areTilesLoaded(), 'Map is still pending');
+      assert(map.getCenter() instanceof api.LngLat && map.getZoom() === 12, 'Missing style camera');
+      const p = map.project({ lng: center[0], lat: center[1] });
+      assert(Math.abs(p.x - 320) < .01 && Math.abs(p.y - 200) < .01 &&
+        map.unproject(p).distanceTo(center) < .01, 'Camera did not round-trip the center');
+    });
+
+    await check('Camera events', async map => {
+      await map.once('idle');
+      const events = [];
+      const state = { move: 'isMoving', zoom: 'isZooming', pitch: 'isPitching', rotate: 'isRotating' };
+      for (const name of ['move', 'zoom', 'pitch', 'rotate']) {
+        for (const suffix of ['start', '', 'end']) map.on(name + suffix, event => {
+          assert(map[state[name]]() === (suffix !== 'end'), 'Incorrect camera state for ' + event.type);
+          events.push(event.type);
+        });
+      }
+      map.jumpTo({ center: [11.58, 48.14], zoom: 13, pitch: 45, bearing: 25 });
+      for (const name of ['move', 'zoom', 'pitch', 'rotate']) {
+        const group = events.filter(type => type.startsWith(name));
+        assert(group[0] === name + 'start' && group.includes(name) && group.at(-1) === name + 'end',
+          'Unexpected ' + name + ' sequence ' + group);
+      }
+      map.setMinPitch(20).resetNorthPitch({ duration: 0 });
+      assert(map.getPitch() === 20 && map.getBearing() === 0, 'Camera reset bypassed minPitch');
+      map.setMinPitch(null).setPitch(0);
+      assert(map.getPitch() === 0, 'Pitch limit was not cleared');
+    });
+
+    await check('Zoom anchor', async map => {
+      await map.once('idle');
+      const around = map.unproject([394, 172]);
+      map.easeTo({ around, zoom: 13, duration: 0 });
+      const p = map.project(around);
+      assert(map.getZoom() === 13 && Math.hypot(p.x - 394, p.y - 172) < .01, 'easeTo moved the anchor');
+    });
+
+    const request = Promise.withResolvers();
+    await check('Source loading', async map => {
+      await map.once('idle');
+      map.addSource('ready', { type: 'geojson', data: point(1) });
+      const idle = map.once('idle');
+      map.getSource('places').setData('/points.geojson');
+      assert(!map.isSourceLoaded('places') && !map.loaded() && !map.areTilesLoaded(), 'URL source appears ready');
+      assert(map.isSourceLoaded('ready') && !map.isSourceLoaded('missing'), 'Unrelated source status changed');
+      request.resolve(Response.json(point(8)));
+      await idle;
+      assert(map.loaded() && map.isSourceLoaded('places') && map.querySourceFeatures('places')[0].id === 8,
+        'Idle fired before the URL update was visible');
+      map.removeSource('ready');
+      assert(!map.isSourceLoaded('ready'), 'Removed source still loaded');
+    }, { fetch: () => request.promise });
+
+    await check('Edit events', async map => {
+      await map.once('idle');
+      const events = [];
+      for (const type of ['styledata', 'sourcedata', 'render', 'idle']) map.on(type, event => events.push(event));
+      const idle = map.once('idle');
+      map.getSource('places').setData(point(9));
+      map.setPaintProperty('dot', 'circle-radius', 12);
+      await idle;
+      assert(events.some(e => e.type === 'sourcedata' && e.sourceId === 'places'), 'Missing source event');
+      assert(events.some(e => e.type === 'styledata') && events.some(e => e.type === 'render'), 'Missing style or render event');
+      assert(map.queryRenderedFeatures([320, 200])[0].id === 9, 'Idle preceded the new frame');
+    });
+
+    const promoted = style();
+    promoted.sources.places.promoteId = 'code';
+    await check('Promoted IDs', async map => {
+      await map.once('idle');
+      const feature = { source: 'places', id: 'place-7' };
+      assert(map.querySourceFeatures('places')[0].id === feature.id, 'Source query ignored promoteId');
+      map.setFeatureState(feature, { selected: true });
+      await drawn(map);
+      const hit = map.queryRenderedFeatures([320, 200])[0];
+      assert(hit.id === feature.id && hit.state.selected, 'Rendered ID and feature state disagree');
+    }, { style: promoted });
+
+    await check('Paint and queries', async map => {
+      await map.once('idle');
+      const feature = { source: 'places', id: 7 };
+      const color = () => map.getCanvas().getContext('2d').getImageData(320, 200, 1, 1).data;
+      map.setPaintProperty('dot', 'circle-color', ['case', ['==', ['feature-state', 'selected'], true], '#ff0000', '#0000ff']);
+      map.setFeatureState(feature, { selected: true });
+      await drawn(map);
+      const hits = map.queryRenderedFeatures(map.project(center), { layers: ['dot'], filter: ['==', ['get', 'name'], 'Rathaus'] });
+      assert(hits[0]?.state.selected && color()[0] === 255, 'State did not update queries and pixels');
+      hits[0].state.selected = false;
+      assert(map.getFeatureState(feature).selected, 'Query changed stored feature state');
+      map.removeFeatureState(feature, 'selected');
+      await drawn(map);
+      assert(color()[2] === 255 && !map.getFeatureState(feature).selected, 'State removal did not repaint');
+      map.setFilter('dot', ['==', ['get', 'name'], 'Missing']);
+      await drawn(map);
+      assert(!map.queryRenderedFeatures().length && map.querySourceFeatures('places').length === 1,
+        'Layer filter must leave source data intact');
+    });
+
+    await check('Symbol placement', async map => {
+      await map.once('idle');
+      for (const id of ['back', 'front']) {
+        map.addLayer({ id, type: 'symbol', source: 'places', layout: { 'text-field': ['get', 'name'], 'text-size': 20 } });
+      }
+      for (const pitch of [0, 45]) {
+        map.setPitch(pitch);
+        await drawn(map);
+        const hits = map.queryRenderedFeatures([[329, 199], [332, 201]], { layers: ['front', 'back'], radius: 0 });
+        assert(hits.length === 1 && hits[0].layer.id === 'front', 'Collision or label edge at pitch ' + pitch);
+      }
+      map.setLayoutProperty('front', 'visibility', 'none');
+      await drawn(map);
+      const hits = map.queryRenderedFeatures({ layers: ['front', 'back'] });
+      assert(hits.length === 1 && hits[0].layer.id === 'back', 'Hidden label retained its hit region');
+    });
+
+    await check('Layer events', async map => {
+      await map.once('idle');
+      const events = [];
+      const listener = event => events.push(event);
+      const rect = container.getBoundingClientRect();
+      const move = x => container.dispatchEvent(new PointerEvent('pointermove', { clientX: rect.left + x, clientY: rect.top + 200 }));
+      map.on('mousemove', 'dot', listener);
+      for (const x of [25, 320]) {
+        move(x);
+        await drawn(map);
+      }
+      map.off('mousemove', 'dot', listener);
+      move(320);
+      await drawn(map);
+      assert(events.length === 1 && events[0].target === map && events[0].features[0].id === 7 &&
+        events[0].point.x === 320, 'Wrong target, feature, point or listener removal');
+    });
+
+    const slow = Promise.withResolvers();
+    await check('Style replacement', async map => {
+      await map.once('idle');
+      map.setPaintProperty('dot', 'circle-radius', 15);
+      map.setStyle('/slow.json');
+      const loaded = map.once('style.load');
+      map.setStyle({ ...style(), name: 'replacement' }, {
+        transformStyle(previous, next) {
+          next.layers = previous.layers;
+          return next;
+        }
+      });
+      await loaded;
+      slow.resolve(Response.json({ ...style(), name: 'stale' }));
+      await map.once('idle');
+      assert(map.getStyle().name === 'replacement' && map.getPaintProperty('dot', 'circle-radius') === 15,
+        'Late response or missing edits in transformStyle');
+    }, { fetch: () => slow.promise });
+
+    const unsupported = style();
+    for (const type of ['image', 'video', 'canvas']) {
+      unsupported.sources[type] = { type };
+      unsupported.layers.push({ id: type, type: 'raster', source: type });
+    }
+    await check('Fallbacks', async map => {
+      await map.once('idle');
+      assert(map.getLayersOrder().join() === 'dot', 'Unsupported sources changed the active layers');
+      map.setProjection({ type: 'globe' }).setTerrain({ source: 'dem' }).setLight({ intensity: .4 });
+      assert(map.getProjection().type === 'mercator' && map.getTerrain() === null, 'Unexpected projection or terrain');
+      api.setWorkerUrl('/unused.js');
+      await api.setRTLTextPlugin('/unused.js');
+      assert(api.getWorkerUrl() === '/unused.js' && api.getRTLTextPluginStatus() === 'unavailable', 'Worker or plugin status');
+      api.setWorkerUrl('');
+    }, { style: unsupported });
+
+    await check('UI and teardown', async map => {
+      await map.once('idle');
+      let removed = 0;
+      const control = { onAdd: () => document.createElement('button'), onRemove: () => removed++ };
+      map.addControl(control, 'top-left');
+      const popup = new api.Popup().setText('Town hall');
+      const marker = new api.Marker().setLngLat(center).setPopup(popup).addTo(map);
+      marker.togglePopup();
+      assert(map.hasControl(control) && popup.isOpen() && marker.getLngLat().wrap().distanceTo(center) < 0.001 &&
+        popup.getLngLat() instanceof api.LngLat,
+        'Control, marker position or popup incorrect');
+      map.remove();
+      map.remove();
+      assert(removed === 1 && !container.children.length && !popup.isOpen(), 'Teardown left UI state behind');
+    });
+  } catch (error) {
+    checks.push('FAIL ES module — ' + error.message);
+  }
+  result.textContent = checks.join('\n');
+  document.title = (checks.some(line => line.startsWith('FAIL')) ? 'FAIL' : 'PASS') + ': microMap compatibility';
+</script>
+</html>

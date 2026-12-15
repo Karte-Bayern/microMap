@@ -6,6 +6,24 @@ Import only the modules your application needs. npm subpaths use
 Load the core first. Modules use CommonJS with ESM default-import interop;
 keep their imports when configuring bundler side-effect elimination.
 
+## Standalone vector tools
+
+`@karte.bayern/micromap/vector-tools` is a native ES module with three
+named exports. It works without a DOM or map instance. Bundlers can omit
+the expression and style modules when only the decoder is used.
+
+```js
+import { decodeMVT } from '@karte.bayern/micromap/vector-tools';
+
+const bytes = await (await fetch('/tiles/0/0/0.pbf')).arrayBuffer();
+const tile = decodeMVT(bytes);
+for (const layer of tile.layers) console.log(layer.name, layer.features.length);
+```
+
+`evaluateExpression(expression, input)` and `basicStyle(options)` expose the
+same helpers as the vector renderer. The entry uses JSON import attributes
+for the CSS palette. Use a modern bundler or Node.js 22 or newer.
+
 ## MapLibre-compatible map
 
 ```js

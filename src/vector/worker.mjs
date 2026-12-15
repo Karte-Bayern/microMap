@@ -1,4 +1,4 @@
-import { newLayer, VectorFeature, decodeMVT } from './decoder.mjs';
+import { newLayer, VectorFeature, decodeMVT, promote } from './decoder.mjs';
 import { root } from './util.mjs';
 import { projectGeoJSON } from './geojson.mjs';
 import { buildIndex } from './spatial-index.mjs';
@@ -7,6 +7,12 @@ import { clusterSource } from './clustering.mjs';
 export function prepareGeoJSON(job) {
   const data = job.text ? JSON.parse(job.data) : job.data;
   const features = projectGeoJSON(data, job.maxFeatures, job.maxCoordinates);
+  // Cluster expressions and leaves see the same id as drawing and picking.
+  // Never rewrite the source snapshot exposed by getData and getStyle.
+  if (job.promoteId != null) for (const feature of features) {
+    promote(feature, job.promoteId);
+    if (job.cluster && feature.original && feature.id != null) feature.original = { ...feature.original, id: feature.id };
+  }
   const clusters = job.cluster ? clusterSource(features, job.cluster) : null;
   return { data, features, clusters, indexes: clusters ? {} : { '-1': buildIndex(features) } };
 }

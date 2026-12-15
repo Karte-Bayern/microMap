@@ -2,10 +2,10 @@ import { root, clamp, finite, positiveInteger, nonNegativeInteger, own, EARTH_CI
 import { normalizeStyle, cloneStyleValue, sameStyleValue, layerInstruction, typeMatches, passesFilter, layerText, cleanLabelText, evaluate, numberOr, styleZoomVisible, rasterLayer, callbackInstructions, textStyle, compileLayer, demLayer, basicStyle } from './style.mjs';
 import { scriptURL, decoderPool, decodeWith, releasePool, workerMessage, WORKER_NAME } from './worker.mjs';
 import { tileCache } from './cache.mjs';
-import { styleError, parseColor, compileProperty, isExpression, compileExpression, constantNode } from './expressions.mjs';
+import { styleError, parseColor, evaluateExpression } from './expressions.mjs';
 import { measuredText, linePartsOf, symbolAnchor, mergeLines, lineAnchors, collectSymbol, MAX_LABELS, pushLabel, drawLabels } from './labels.mjs';
 import { templateUrl, vectorTileJSONTemplate } from './tiles.mjs';
-import { limitsFor, normalizeDecodedTile, newLayer, VectorFeature, prop, decodeMVT } from './decoder.mjs';
+import { limitsFor, normalizeDecodedTile, newLayer, VectorFeature, prop, promote, decodeMVT } from './decoder.mjs';
 import { extrusionPrism, drawExtrusions, extrusionProgram, triangulate, LIGHT_X, LIGHT_Y, extrusionMatrix, shadeOf, LIGHT_Z } from './buildings.mjs';
 import { shadeDEM, reliefStops, reliefDEM } from './terrain.mjs';
 import { virtualLayer } from './geojson.mjs';
@@ -17,6 +17,15 @@ import { geoJSONSource } from './sources.mjs';
 import { adaptiveQuality } from './quality.mjs';
 
 export default function createEngine(microMap) {
+  function readTileJSON(response, withStatus) {
+    if (!response || response.ok === false) {
+      var error = styleError('TileJSON request failed' + (response && response.status ? ' (' + response.status + ')' : ''));
+      if (withStatus) error.status = response && +response.status;
+      throw error;
+    }
+    return response.json();
+  }
+
   function vectorMap(map, options) {
     if (!map || typeof map.getContainer !== 'function' || typeof map.on !== 'function' || typeof map.off !== 'function') {
       throw new Error('microMap.vector: pass a microMap instance');
@@ -140,18 +149,9 @@ export default function createEngine(microMap) {
       return { around: enabled ? 1 : 0, zoom: enabled ? [1] : [], direction: null, maxTiles: 48, delay: 120 };
     }
 
-    function cloneDirection(direction) {
-      if (!direction) return null;
-      var result = {};
-      if (direction.bearing != null) result.bearing = direction.bearing;
-      if (direction.distance != null) result.distance = direction.distance;
-      if (direction.width != null) result.width = direction.width;
-      return result;
-    }
-
     function normalizePreloadDirection(value, fallback) {
       if (value === false || value === null) return null;
-      if (value === undefined) return cloneDirection(fallback);
+      if (value === undefined) return cloneStyleValue(fallback, 0);
       if (!value || typeof value !== 'object' || Array.isArray(value)) {
         throw new Error('microMap.vector: preload.direction must be an object, null, or false');
       }
@@ -184,20 +184,8 @@ export default function createEngine(microMap) {
       return result;
     }
 
-    function clonePreloadConfig(config) {
-      if (!config) return null;
-      return {
-        around: config.around,
-        zoom: config.zoom.slice(),
-        direction: cloneDirection(config.direction),
-        maxTiles: config.maxTiles,
-        delay: config.delay
-      };
-    }
-
     function normalizePreload(value, fallback) {
-      if (value === false || value === null) return null;
-      if (value === undefined) return null;
+      if (value === false || value == null) return null;
       var defaults = value === true;
       if (defaults) value = {};
       if (!value || typeof value !== 'object' || Array.isArray(value)) {
@@ -235,19 +223,8 @@ export default function createEngine(microMap) {
       return [longitude, clamp(latitude, -85.05112878, 85.05112878)];
     }
 
-    function cloneNavigation(value) {
-      value = value || defaultNavigation();
-      return {
-        position: value.position ? value.position.slice() : null,
-        heading: value.heading,
-        speed: value.speed,
-        lookAhead: value.lookAhead,
-        follow: !!value.follow
-      };
-    }
-
     function normalizeNavigation(value, fallback) {
-      var result = cloneNavigation(fallback || defaultNavigation());
+      var result = fallback ? cloneStyleValue(fallback, 0) : defaultNavigation();
       if (value === null) return defaultNavigation();
       if (value === undefined) return result;
       if (!value || typeof value !== 'object' || Array.isArray(value)) {
@@ -1065,6 +1042,12 @@ export default function createEngine(microMap) {
         } else decodedResult = decodeWith(decoder, buffer, options);
         return decodedResult.then(function (decoded) {
           if (destroyed || !sourceCurrent(entry)) return;
+          const spec = vectorSource ? vectorSource.specification : styleDocument && styleDocument.sources && styleDocument.sources[entry.sourceId];
+          const ids = spec && spec.promoteId;
+          if (ids) for (const layer of decoded.layers) {
+            const key = typeof ids === 'string' ? ids : ids[layer.name];
+            if (typeof key === 'string') for (const feature of layer.features) promote(feature, key);
+          }
           var cacheEntry = storeTile(entry, entry.key, entry.sourceId, decoded, byteLength, ++useCounter);
           if (entry.preload) delete preloadWanted[entry.key];
           trimCache(needed);
@@ -1498,10 +1481,7 @@ export default function createEngine(microMap) {
       Promise.resolve().then(function () {
         var request = transformed(spec.url, 'Source');
         return fetcher(request.url, requestOptionsFor(null, request));
-      }).then(function (response) {
-        if (!response || response.ok === false) throw styleError('TileJSON request failed' + (response && response.status ? ' (' + response.status + ')' : ''));
-        return response.json();
-      }).then(function (tilejson) {
+      }).then(readTileJSON).then(function (tilejson) {
         if (destroyed || rasterSources[id] !== descriptor) return;
         var resolved = Array.isArray(tilejson.tiles) ? tilejson.tiles[0] : null;
         try {
@@ -1923,6 +1903,7 @@ export default function createEngine(microMap) {
       }
       rendered = null;
       schedule();
+      if (!url && !specification) emit('sourcedata', { source: id, dataType: 'source' });
     }
 
     // MVT points are clustered per decoded tile. This keeps work bounded and
@@ -1975,10 +1956,10 @@ export default function createEngine(microMap) {
     }
 
     // Promise results, with MapLibre's older (error, value) callback too.
-    function clusterAnswer(id, compute, callback) {
+    function clusterAnswer(id, current, compute, callback) {
       var promise = new Promise(function (resolve, reject) {
         var source = geojsonSources[id];
-        var run = source && source.clusters;
+        var run = !destroyed && source === current && source.clusters;
         if (!run) { reject(new Error('microMap.vector: source ' + id + ' is not clustered')); return; }
         resolve(compute(run));
       });
@@ -3840,6 +3821,7 @@ export default function createEngine(microMap) {
       trimCache(needed);
       renderDuration = now() - frameStart;
       if (quality) quality.frame(renderDuration, dpr);
+      emit('render');
     }
 
     function schedule() {
@@ -3881,7 +3863,7 @@ export default function createEngine(microMap) {
         schedule();
         scheduleConfiguredPreload();
       }
-      emit('preloadchange', { preload: clonePreloadConfig(preloadConfig) });
+      emit('preloadchange', { preload: cloneStyleValue(preloadConfig, 0) });
       return api;
     }
 
@@ -3896,12 +3878,12 @@ export default function createEngine(microMap) {
     }
 
     function getPreload() {
-      return clonePreloadConfig(preloadConfig);
+      return cloneStyleValue(preloadConfig, 0);
     }
 
     function getNavigation() {
       currentNavigation();
-      return navigationSet ? cloneNavigation(navigation) : null;
+      return navigationSet ? cloneStyleValue(navigation, 0) : null;
     }
 
     function setNavigation(next) {
@@ -3911,7 +3893,7 @@ export default function createEngine(microMap) {
       navigationSet = !clearsNavigation;
       var delegatesToMap = typeof map.setNavigation === 'function';
       if (delegatesToMap) {
-        map.setNavigation(clearsNavigation ? null : cloneNavigation(navigation));
+        map.setNavigation(clearsNavigation ? null : cloneStyleValue(navigation, 0));
         var mapState = readMapNavigation();
         if (mapState) {
           navigation = normalizeNavigation(mapState, navigation);
@@ -3920,7 +3902,7 @@ export default function createEngine(microMap) {
       } else if (navigation.follow && navigation.position && typeof map.setCenter === 'function') {
         map.setCenter(navigation.position);
       }
-      if (!delegatesToMap) emit('navigationchange', { navigation: navigationSet ? cloneNavigation(navigation) : null });
+      if (!delegatesToMap) emit('navigationchange', { navigation: navigationSet ? cloneStyleValue(navigation, 0) : null });
       schedule();
       scheduleConfiguredPreload();
       return api;
@@ -3947,7 +3929,7 @@ export default function createEngine(microMap) {
         navigation = normalizeNavigation(state, navigation);
         navigationSet = true;
       }
-      emit('navigationchange', { navigation: navigationSet ? cloneNavigation(navigation) : null });
+      emit('navigationchange', { navigation: navigationSet ? cloneStyleValue(navigation, 0) : null });
       schedule();
       scheduleConfiguredPreload();
     }
@@ -4004,10 +3986,14 @@ export default function createEngine(microMap) {
       registerRasterSources();
       registerStyleVectors();
       if (typeof style !== 'function' && style.sprite) loadSprites(style.sprite);
-      rendered = null;
-      emit('stylechange', { style: style });
-      schedule();
+      styleChanged();
       return api;
+    }
+
+    function styleChanged() {
+      rendered = null;
+      schedule();
+      emit('stylechange', { style: style });
     }
 
     function layerIndex(id) {
@@ -4038,8 +4024,7 @@ export default function createEngine(microMap) {
       next.version = visibilityOnly ? current.version : current.version + 1;
       style[index] = next;
       if (current.type !== 'heatmap' && current.type !== 'symbol' && current.type !== 'fill-extrusion') tiltStyleVersion++;
-      rendered = null;
-      schedule();
+      styleChanged();
       return api;
     }
 
@@ -4050,8 +4035,7 @@ export default function createEngine(microMap) {
         if (style[i].v8) style[i].priority = i;
       }
       style.symbolOrder = null;
-      rendered = null;
-      schedule();
+      styleChanged();
     }
 
     function declarative(name) {
@@ -4089,14 +4073,7 @@ export default function createEngine(microMap) {
         var request = transformed(next.url, 'Source');
         try { response = fetcher(request.url, requestOptionsFor(null, request)); }
         catch (error) { response = Promise.reject(error); }
-        Promise.resolve(response).then(function (result) {
-          if (!result || result.ok === false) {
-            var error = styleError('TileJSON request failed' + (result && result.status ? ' (' + result.status + ')' : ''));
-            error.status = result && +result.status;
-            throw error;
-          }
-          return result.json();
-        }).then(function (tilejson) {
+        Promise.resolve(response).then(result => readTileJSON(result, true)).then(function (tilejson) {
           var template = vectorTileJSONTemplate(tilejson, next.url);
           if (destroyed || extraVectors[id] !== descriptor) return;
           descriptor.tiles = template;
@@ -4149,6 +4126,7 @@ export default function createEngine(microMap) {
       else if (specification.type === 'raster' || specification.type === 'raster-dem') registerRasterSource(id, specification);
       else setSourceData(id, specification.data, specification);
       if (styleDocument) styleDocument.sources[id] = cloneStyleValue(specification, 0);
+      styleChanged();
       return api;
     }
 
@@ -4208,20 +4186,21 @@ export default function createEngine(microMap) {
         return raster;
       }
       if (!own(geojsonSources, id)) return undefined;
-      var source = {
+      const current = geojsonSources[id];
+      const handle = {
         type: 'geojson',
         setData: function (data) {
-          if (!destroyed && own(geojsonSources, id)) setSourceData(id, data);
-          return source;
+          if (!destroyed && geojsonSources[id] === current) setSourceData(id, data);
+          return handle;
         },
         setDataAsync: function (data) {
-          if (destroyed || !own(geojsonSources, id)) return Promise.resolve(false);
-          return geojsonSources[id].load(data, decoder, typeof data === 'string' ? loadGeoJSON : null);
+          if (destroyed || geojsonSources[id] !== current) return Promise.resolve(false);
+          return current.load(data, decoder, typeof data === 'string' ? loadGeoJSON : null);
         },
-        getData: function () { return own(geojsonSources, id) ? cloneStyleValue(geojsonSources[id].data, 0) : undefined; },
+        getData: function () { return geojsonSources[id] === current ? cloneStyleValue(current.data, 0) : undefined; },
         // The zoom at which a cluster splits into more than one child.
         getClusterExpansionZoom: function (clusterId, callback) {
-          return clusterAnswer(id, function (run) {
+          return clusterAnswer(id, current, function (run) {
             var cluster = clusterById(run, clusterId);
             var zoom = cluster.zoom;
             while (cluster.children && cluster.children.length === 1 && cluster.children[0].children) { cluster = cluster.children[0]; zoom = cluster.zoom; }
@@ -4229,22 +4208,23 @@ export default function createEngine(microMap) {
           }, callback);
         },
         getClusterChildren: function (clusterId, callback) {
-          return clusterAnswer(id, function (run) { return clusterById(run, clusterId).children.map(clusterFeature); }, callback);
+          return clusterAnswer(id, current, function (run) { return clusterById(run, clusterId).children.map(clusterFeature); }, callback);
         },
         getClusterLeaves: function (clusterId, limit, offset, callback) {
-          return clusterAnswer(id, function (run) {
+          return clusterAnswer(id, current, function (run) {
             var leaves = clusterLeaves(clusterById(run, clusterId), []);
             var start = Math.max(0, Math.floor(finite(offset, 0)));
             return leaves.slice(start, start + (limit == null ? 10 : Math.max(0, Math.floor(limit)))).map(clusterFeature);
           }, callback);
         }
       };
-      return source;
+      return handle;
     }
 
     function removeSource(id) {
       if (destroyed || (!own(geojsonSources, id) && !own(rasterSources, id) && !own(extraVectors, id))) return api;
       for (var i = 0; i < style.length; i++) if (style[i].geojson === id || style[i].raster === id || style[i].source === id) throw styleError('remove layers before their source: ' + id);
+      removeFeatureState({ source: id });
       if (own(extraVectors, id)) {
         cancelSourceRequests(id);
         removeSourceTiles(id);
@@ -4261,6 +4241,7 @@ export default function createEngine(microMap) {
         delete geojsonSources[id];
       }
       if (styleDocument && styleDocument.sources) delete styleDocument.sources[id];
+      styleChanged();
       return api;
     }
 
@@ -4561,19 +4542,7 @@ export default function createEngine(microMap) {
     return api;
   }
 
-  // Evaluates a MapLibre expression (or legacy function) for one feature:
-  // { properties, id, geometryType, state, zoom }. Useful for tooling and
-  // for checking what a style will draw.
-  vectorMap.evaluateExpression = function (expression, input) {
-    input = input || {};
-    // With `property`, the value compiles like that style property: legacy
-    // functions and "{token}" strings included.
-    var node = input.property ? compileProperty(String(input.property), expression)
-      : isExpression(expression) ? compileExpression(expression, 0, Object.create(null)) : constantNode(expression);
-    var types = { Point: 1, LineString: 2, Polygon: 3 };
-    var feature = { properties: input.properties || {}, id: input.id == null ? null : input.id, type: types[input.geometryType] || 1, _state: input.state || null };
-    return node.fn({ zoom: input.zoom == null ? 0 : +input.zoom, feature: feature });
-  };
+  vectorMap.evaluateExpression = evaluateExpression;
   vectorMap.shadeDEM = shadeDEM;
   vectorMap.reliefDEM = function (data, encoding, layer) {
     return reliefDEM(data, encoding, reliefStops(compileLayer(layer, 0, true, true, null)));

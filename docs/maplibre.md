@@ -1,5 +1,8 @@
 # Migrating from MapLibre GL JS
 
+The [compatibility matrix](compatibility.md) links supported behaviour to
+automated browser checks and lists the remaining differences.
+
 microMap implements the parts of MapLibre GL JS that most applications use,
 with the same names, arguments and events. In many applications migrating is
 a change of import:
@@ -60,6 +63,19 @@ CSS with `micromap-` class names.
 - **Globals**: `addProtocol`/`removeProtocol` (e.g. for PMTiles loaders),
   `LngLat`, `LngLatBounds`, `getVersion`, `setWorkerUrl`, `getWorkerUrl`.
   `setRTLTextPlugin` is accepted but does not load a plugin.
+
+## Camera and feature identity
+
+`jumpTo`, `easeTo` and `flyTo` accept an `around` coordinate that stays at
+its screen position while the camera changes. It takes precedence over
+`center`. Bounds can constrain the result. Motion state is visible through
+`isMoving()`, `isZooming()`, `isRotating()` and `isPitching()`.
+
+Set `promoteId: 'code'` on a GeoJSON or vector source to identify features
+by a property. A vector source can also use a layer mapping such as
+`promoteId: { roads: 'road_id' }`. Missing properties preserve the original
+ID. The chosen IDs apply to queries, filters and feature state. GeoJSON
+snapshots returned by `getData()` retain the input IDs.
 
 ## Rendering under load
 

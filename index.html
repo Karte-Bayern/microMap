@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  <!-- gzip-sizes 1.2.12 cd5d443ee823b61a136ad926ada31b05ec5698ce98725f7f94f46868dd8ea67b -->
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>microMap.js · Small maps, sovereign by design</title>
   <meta name="author" content="Simon Waldherr">
@@ -281,8 +282,8 @@
             <a class="btn" href="#start">See the setup</a>
           </div>
           <div class="hero-proof" aria-label="At a glance">
-            <div class="proof-item"><span class="proof-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7.5 12 3l8 4.5v9L12 21l-8-4.5z"/><path d="m4.5 7.8 7.5 4.3 7.5-4.3M12 12v8.5"/></svg></span><span class="proof-copy"><b>15.6 kB</b><span>raster core · gzip</span></span></div>
-            <div class="proof-item"><span class="proof-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m13 2-9 12h7l-1 8 10-13h-7z"/></svg></span><span class="proof-copy"><b>77.2 kB</b><span>core + MVT · gzip</span></span></div>
+            <div class="proof-item"><span class="proof-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7.5 12 3l8 4.5v9L12 21l-8-4.5z"/><path d="m4.5 7.8 7.5 4.3 7.5-4.3M12 12v8.5"/></svg></span><span class="proof-copy"><b data-gzip="core">15.9 kB</b><span>raster core · gzip</span></span></div>
+            <div class="proof-item"><span class="proof-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m13 2-9 12h7l-1 8 10-13h-7z"/></svg></span><span class="proof-copy"><b data-gzip="core vector">80.6 kB</b><span>core + MVT · gzip</span></span></div>
             <div class="proof-item"><span class="proof-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/></svg></span><span class="proof-copy"><b>Your tile source</b><span>MIT · zero runtime dependencies</span></span></div>
           </div>
         </div>
@@ -328,8 +329,8 @@
 &lt;/script&gt;</code></pre>
         </div>
         <div class="size-ladder" aria-label="Choose a bundle size">
-          <div class="size-step"><span>Raster core<small>Raster tiles and camera</small></span><b>15.6 kB</b></div>
-          <div class="size-step"><span>Core + MVT<small>Vector tiles and styles</small></span><b>77.2 kB</b></div>
+          <div class="size-step"><span>Raster core<small>Raster tiles and camera</small></span><b data-gzip="core">15.9 kB</b></div>
+          <div class="size-step"><span>Core + MVT<small>Vector tiles and styles</small></span><b data-gzip="core vector">80.6 kB</b></div>
         </div>
       </div>
     </section>
@@ -371,7 +372,7 @@
           <div class="card"><div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16v16H4z"/><path d="M8 9h8M8 13h5"/></svg></div>
             <h3>MapLibre Style v8 subset</h3><p>Load selected style.json layers and expressions, with filters, zoom functions, symbol placement and MapLibre zoom semantics.</p></div>
           <div class="card"><div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 20V9l5-3v14M9 20V4l6 3v13M15 20V10l5 2v8"/></svg></div>
-            <h3>Building extrusions</h3><p><code>fill-extrusion</code> features with cross-tile depth sorting, lighting and picking, drawn with the affine camera.</p></div>
+            <h3>Building extrusions</h3><p>Explore <code>fill-extrusion</code> features with perspective, lighting and picking. WebGL adds a depth buffer, with Canvas 2D as a fallback.</p></div>
           <div class="card"><div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 21s7-6.1 7-11.5A7 7 0 0 0 5 9.5C5 14.9 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg></div>
             <h3>Markers, popups &amp; controls</h3><p>MapLibre- and Leaflet-shaped markers, popups and tooltips, plus navigation, scale, geolocation and attribution controls.</p></div>
           <div class="card"><div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 17c3-6 6 2 9-4s5-4 7-6"/><circle cx="4" cy="17" r="1.5"/><circle cx="20" cy="7" r="1.5"/></svg></div>
@@ -389,94 +390,124 @@
     <section id="modules">
       <div class="wrap">
         <h2>Choose the features you need</h2>
-        <p class="sub">Every map needs the core; add only the files for features you use. Each card names its required files and the total size for that combination.</p>
+        <p class="sub">Start with the core and add the features you need. Each card shows the size of one module and the total for the listed files.</p>
         <div class="module-core">
           <div><h3>1. Core — required for every map</h3><p>Raster map, camera gestures, keyboard controls, basic markers and local feature search.</p><code>microMap.min.js</code></div>
-          <div class="module-size"><span>Core size · minified + gzip</span><strong>15.6 kB</strong></div>
+          <div class="module-size"><span>Core size · minified + gzip</span><strong data-gzip="core">15.9 kB</strong></div>
         </div>
         <div class="module-grid">
           <article class="module-card">
             <h3>Vector maps &amp; styles</h3><p>MVT tiles and MapLibre styles with perspective 3D buildings, curved labels, hillshade, colour relief and heatmaps, sprites, patterns, clustering and feature state.</p>
             <div class="module-file"><span>Add this file</span><code>microMap.vector.min.js</code></div>
-            <div class="module-sizes"><span>+61.6 kB · total with core</span><strong>77.2 kB</strong></div>
+            <div class="module-sizes"><span>+<span data-gzip="vector">64.7 kB</span> · total with core</span><strong data-gzip="core vector">80.6 kB</strong></div>
           </article>
           <article class="module-card">
             <h3>Markers, popups &amp; controls</h3><p>Draggable markers, popups, tooltips and controls with CSS theme variables.</p>
             <div class="module-file"><span>Add this file</span><code>microMap.ui.min.js</code></div>
-            <div class="module-sizes"><span>+13.6 kB · total with core</span><strong>29.2 kB</strong></div>
+            <div class="module-sizes"><span>+<span data-gzip="ui">13.6 kB</span> · total with core</span><strong data-gzip="core ui">29.5 kB</strong></div>
           </article>
           <article class="module-card">
             <h3>Dynamic GeoJSON</h3><p>Draw and update application data such as routes, areas and points.</p>
             <div class="module-file"><span>Add this file</span><code>microMap.geojson.min.js</code></div>
-            <div class="module-sizes"><span>+8.3 kB · total with core</span><strong>23.9 kB</strong></div>
+            <div class="module-sizes"><span>+<span data-gzip="geojson">8.6 kB</span> · total with core</span><strong data-gzip="core geojson">24.5 kB</strong></div>
           </article>
           <article class="module-card">
             <h3>Map annotations</h3><p>Add and edit points, lines or areas. Undo changes and exchange GeoJSON.</p>
             <div class="module-file"><span>Requires core + GeoJSON, then add</span><code>microMap.field.min.js</code></div>
-            <div class="module-sizes"><span>+2.6 kB · total for all three</span><strong>26.5 kB</strong></div>
+            <div class="module-sizes"><span>+<span data-gzip="field">2.6 kB</span> · total for all three</span><strong data-gzip="core geojson field">27.1 kB</strong></div>
           </article>
           <article class="module-card">
             <h3>Map measurements</h3><p>Measure air distance, circles and areas, or a shortest path in your graph.</p>
             <div class="module-file"><span>Requires core + GeoJSON, then add</span><code>microMap.measure.min.js</code></div>
-            <div class="module-sizes"><span>+3.8 kB · total for all three</span><strong>27.7 kB</strong></div>
+            <div class="module-sizes"><span>+<span data-gzip="measure">3.8 kB</span> · total for all three</span><strong data-gzip="core geojson measure">28.3 kB</strong></div>
           </article>
           <article class="module-card">
             <h3>GeoJSON inspection</h3><p>Find malformed coordinates, rings and oversized imports before loading data.</p>
             <div class="module-file"><span>Add this file to an upload workflow</span><code>microMap.inspect.min.js</code></div>
-            <div class="module-sizes"><span>+1.7 kB · total with core</span><strong>17.3 kB</strong></div>
+            <div class="module-sizes"><span>+<span data-gzip="inspect">1.7 kB</span> · total with core</span><strong data-gzip="core inspect">17.6 kB</strong></div>
+          </article>
+          <article class="module-card">
+            <h3>Data formats</h3><p>Convert TopoJSON, GeoJSON sequences and OpenStreetMap JSON to GeoJSON.</p>
+            <div class="module-file"><span>Add this file for imports</span><code>microMap.formats.min.js</code></div>
+            <div class="module-sizes"><span>+<span data-gzip="formats">4.9 kB</span> · total with core</span><strong data-gzip="core formats">20.8 kB</strong></div>
+          </article>
+          <article class="module-card">
+            <h3>Map sources</h3><p>Choose an OpenStreetMap or Bavarian basemap with the provider’s attribution.</p>
+            <div class="module-file"><span>Add this file for source presets</span><code>microMap.sources.min.js</code></div>
+            <div class="module-sizes"><span>+<span data-gzip="sources">1.0 kB</span> · total with core</span><strong data-gzip="core sources">16.8 kB</strong></div>
           </article>
           <article class="module-card">
             <h3>Weighted heatmaps</h3><p>Explore point density with weights and an optional time filter.</p>
             <div class="module-file"><span>Add this file</span><code>microMap.heatmap.min.js</code></div>
-            <div class="module-sizes"><span>+2.6 kB · total with core</span><strong>18.2 kB</strong></div>
+            <div class="module-sizes"><span>+<span data-gzip="heatmap">2.6 kB</span> · total with core</span><strong data-gzip="core heatmap">18.5 kB</strong></div>
           </article>
           <article class="module-card">
             <h3>Scenario timelines</h3><p>Replay time-based entities and events for simulations, games, logistics and training.</p>
             <div class="module-file"><span>Add this file</span><code>microMap.scenario.min.js</code></div>
-            <div class="module-sizes"><span>+3.2 kB · total with core</span><strong>18.8 kB</strong></div>
+            <div class="module-sizes"><span>+<span data-gzip="scenario">3.2 kB</span> · total with core</span><strong data-gzip="core scenario">19.1 kB</strong></div>
           </article>
           <article class="module-card">
             <h3>Network routing</h3><p>Find weighted routes and reachable areas with access modes and closures.</p>
             <div class="module-file"><span>Add this file</span><code>microMap.network.min.js</code></div>
-            <div class="module-sizes"><span>+3.2 kB · total with core</span><strong>18.9 kB</strong></div>
+            <div class="module-sizes"><span>+<span data-gzip="network">3.2 kB</span> · total with core</span><strong data-gzip="core network">19.1 kB</strong></div>
           </article>
           <article class="module-card">
             <h3>PNG &amp; print export</h3><p>Save the current map view with loaded tiles, canvas overlays and attribution.</p>
             <div class="module-file"><span>Add this file</span><code>microMap.export.min.js</code></div>
-            <div class="module-sizes"><span>+1.8 kB · total with core</span><strong>17.4 kB</strong></div>
+            <div class="module-sizes"><span>+<span data-gzip="export">1.8 kB</span> · total with core</span><strong data-gzip="core export">17.7 kB</strong></div>
           </article>
           <article class="module-card">
             <h3>PMTiles archives</h3><p>Read local or hosted PMTiles v3 archives on demand for raster or MVT maps.</p>
             <div class="module-file"><span>Add this file and a renderer</span><code>microMap.pmtiles.min.js</code></div>
-            <div class="module-sizes"><span>+3.0 kB on top of your map</span><strong>Total varies</strong></div>
+            <div class="module-sizes"><span>+<span data-gzip="pmtiles">3.0 kB</span> on top of your map</span><strong>Total varies</strong></div>
+          </article>
+          <article class="module-card">
+            <h3>Offline cache</h3><p>Store public map resources for later visits with limits on storage and age. Check your provider’s caching terms first.</p>
+            <div class="module-file"><span>Add this file</span><code>microMap.offline.min.js</code></div>
+            <div class="module-sizes"><span>+<span data-gzip="offline">3.6 kB</span> · total with core</span><strong data-gzip="core offline">19.5 kB</strong></div>
+          </article>
+          <article class="module-card">
+            <h3>MMT tiles</h3><p>Decode MMT vector tiles and display them using the vector renderer.</p>
+            <div class="module-file"><span>Requires core + vector, then add</span><code>microMap.mmt.min.js</code></div>
+            <div class="module-sizes"><span>+<span data-gzip="mmt">2.2 kB</span> · total for all three</span><strong data-gzip="core vector mmt">82.8 kB</strong></div>
+          </article>
+          <article class="module-card">
+            <h3>MapLibre Tiles</h3><p>Connect an external MLT decoder to the vector renderer.</p>
+            <div class="module-file"><span>Requires core, vector and a decoder</span><code>microMap.mlt.min.js</code></div>
+            <div class="module-sizes"><span>+<span data-gzip="mlt">1.0 kB</span> · excluding decoder</span><strong data-gzip="core vector mlt">81.6 kB</strong></div>
           </article>
           <article class="module-card">
             <h3>Camera animations</h3><p>Use <code>flyTo</code>, <code>easeTo</code>, <code>jumpTo</code> and <code>fitBounds</code>.</p>
             <div class="module-file"><span>Add this file</span><code>microMap.camera.min.js</code></div>
-            <div class="module-sizes"><span>+4.4 kB · total with core</span><strong>20.0 kB</strong></div>
+            <div class="module-sizes"><span>+<span data-gzip="camera">4.5 kB</span> · total with core</span><strong data-gzip="core camera">20.4 kB</strong></div>
           </article>
           <article class="module-card">
             <h3>Extra raster layers</h3><p>Add additional XYZ or WMS sources, for example an aerial photo overlay.</p>
             <div class="module-file"><span>Add this file</span><code>microMap.raster.min.js</code></div>
-            <div class="module-sizes"><span>+4.7 kB · total with core</span><strong>20.3 kB</strong></div>
+            <div class="module-sizes"><span>+<span data-gzip="raster">5.2 kB</span> · total with core</span><strong data-gzip="core raster">21.0 kB</strong></div>
           </article>
           <article class="module-card">
-            <h3>WebGL surface</h3><p>Provide a custom GPU renderer on a WebGL canvas alongside the map.</p>
-            <div class="module-file"><span>Add this file</span><code>microMap.webgl.min.js</code></div>
-            <div class="module-sizes"><span>+1.4 kB · total with core</span><strong>17.0 kB</strong></div>
+            <h3>Coordinate grid</h3><p>Draw latitude and longitude lines with labels at a fixed or automatic interval.</p>
+            <div class="module-file"><span>Add this file</span><code>microMap.graticule.min.js</code></div>
+            <div class="module-sizes"><span>+<span data-gzip="graticule">1.3 kB</span> · total with core</span><strong data-gzip="core graticule">17.1 kB</strong></div>
           </article>
           <article class="module-card module-facade">
             <h3>One combined API</h3><p>Use one facade to connect the core with whichever optional modules you selected.</p>
             <div class="module-file"><span>Add this file</span><code>microMap.compose.min.js</code></div>
-            <div class="module-sizes"><span>+5.1 kB on top of your selection</span><strong>Total varies</strong></div>
+            <div class="module-sizes"><span>+<span data-gzip="compose">5.5 kB</span> on top of your selection</span><strong>Total varies</strong></div>
+          </article>
+          <article class="module-card">
+            <h3>WebGL surface</h3><p>Provide a custom GPU renderer on a WebGL canvas alongside the map.</p>
+            <div class="module-file"><span>Add this file</span><code>microMap.webgl.min.js</code></div>
+            <div class="module-sizes"><span>+<span data-gzip="webgl">1.4 kB</span> · total with core</span><strong data-gzip="core webgl">17.3 kB</strong></div>
           </article>
           <article class="module-card module-facade">
-            <h3>MapLibre-compatible map</h3><p><code>new Map({ container, style })</code>, MapLibre's events, markers, popups and controls. Or load everything at once from <code>dist/micromap.min.js</code> (122.7 kB).</p>
-            <div class="module-file"><span>Requires vector, GeoJSON, camera, compose and UI, then add</span><code>microMap.maplibre.min.js</code></div>
-            <div class="module-sizes"><span>+6.2 kB · total with all of them</span><strong>114.8 kB</strong></div>
+            <h3>MapLibre-compatible map</h3><p><code>new Map({ container, style })</code>, MapLibre's events, markers, popups and controls. Or use the general-purpose bundle <code>dist/micromap.min.js</code> (<span data-gzip="bundle">124.8 kB</span>).</p>
+            <div class="module-file"><span>Requires core, vector, camera, compose and UI, then add</span><code>microMap.maplibre.min.js</code></div>
+            <div class="module-sizes"><span>+<span data-gzip="maplibre">6.3 kB</span> · total with all of them</span><strong data-gzip="core vector camera compose ui maplibre">110.6 kB</strong></div>
           </article>
         </div>
-        <p class="module-note">Load only the modules your map needs. Sizes are separate JavaScript files compressed with gzip level 9.</p>
+        <p class="module-note">The build measures each minified JavaScript file with gzip level 9. Totals add the compressed bytes before rounding to one decimal place in kB. Map data is separate.</p>
       </div>
     </section>
 
@@ -499,7 +530,7 @@
         <h2>Choose the renderer that fits</h2>
         <p class="sub">All three projects use permissive code licenses. Map tiles and imagery have separate terms. This page bundles only MicroMap code.</p>
         <div class="module-grid">
-          <article class="module-card"><h3>MicroMap · MIT</h3><p>A small raster core with optional Canvas vector tiles and GeoJSON. Rotation and affine pitch suit controlled map views; there is no perspective horizon or terrain.</p></article>
+          <article class="module-card"><h3>MicroMap · MIT</h3><p>A small raster core with optional Canvas vector tiles and GeoJSON. The perspective camera supports a horizon, sky, fog and 3D buildings. Elevation data shades a flat surface.</p></article>
           <article class="module-card"><h3>Leaflet · BSD-2-Clause</h3><p>A mature 2D map library with raster tiles, GeoJSON, markers and a broad plugin ecosystem. Vector-tile rendering uses plugins.</p></article>
           <article class="module-card"><h3>MapLibre GL JS · BSD-3-Clause</h3><p>A WebGL renderer for vector maps, broad style support, perspective camera, terrain and globe. It is a stronger fit for demanding 3D and style-heavy maps.</p></article>
         </div>
@@ -517,6 +548,7 @@
           <a class="demo" href="demo/maplibre.html"><b>MapLibre API · 3D</b><span>Public MapLibre styles through <code>new Map()</code>, perspective pitch and 3D buildings.</span></a>
           <a class="demo" href="demo/vector.html"><b>Vector tiles</b><span>MVT sources, styles, labels and rendered-feature queries.</span></a>
           <a class="demo" href="demo/geojson.html"><b>GeoJSON</b><span>Dynamic sources and layers for routes, areas and points.</span></a>
+          <a class="demo" href="demo/osm-bayern.html" hreflang="de"><b>OpenStreetMap &amp; Bavaria</b><span>Import local OSM or Overpass JSON over official Bavarian maps and aerial imagery. In German.</span></a>
           <a class="demo" href="demo/measure.html"><b>Measurements</b><span>Air distance, circles, polygon area and shortest routes on a local graph.</span></a>
           <a class="demo" href="demo/heatmap.html"><b>Heatmap</b><span>Weighted density and a time filter on a local point dataset.</span></a>
           <a class="demo" href="demo/scenario.html"><b>Scenario timeline</b><span>Replay moving units, scrub the clock and inject exercise events.</span></a>

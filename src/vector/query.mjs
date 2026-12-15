@@ -3,6 +3,7 @@ import { clamp, finite, own } from './util.mjs';
 import { instructionPainted, pointSegmentDistanceSquared } from './geometry.mjs';
 import { cloneStyleValue, passesFilter, callbackInstructions, rasterLayer } from './style.mjs';
 import { clusterFeature, lonLatOfWorld } from './clustering.mjs';
+import { promote } from './decoder.mjs';
 
 function createQueries({ map, screenPoint, mapMetrics, stateKey, featureStates, geojsonClusterZoom, sourceKey, tileOrigin, layerVisible, zoomOf, bucketFor, groupInstruction }, current) {
   function queryPoint(value) {
@@ -125,16 +126,6 @@ function createQueries({ map, screenPoint, mapMetrics, stateKey, featureStates, 
     return false;
   }
 
-  function cloneProperties(properties) {
-    var result = {};
-    for (var key in properties) result[key] = properties[key];
-    return result;
-  }
-
-  function projectedCoordinate(coords, index, origin, scale, metrics) {
-    return map.unproject(screenPoint(origin[0] + coords[2 * index] * scale, origin[1] + coords[2 * index + 1] * scale, metrics));
-  }
-
   function ringArea(coords, start, end) {
     var area = 0;
     for (var i = start; i < end; i++) {
@@ -144,41 +135,49 @@ function createQueries({ map, screenPoint, mapMetrics, stateKey, featureStates, 
     return area;
   }
 
+  // Source queries use world coordinates and return flat polygon rings.
+  // Rendered queries unproject screen coordinates and group rings by winding.
   function featureGeometry(feature, origin, scale, metrics) {
     var layer = feature._layer;
     var coords = layer.coords;
     var parts = layer.parts;
     var result = [];
-    var p;
+    function at(i) {
+      var x = origin[0] + coords[2 * i] * scale;
+      var y = origin[1] + coords[2 * i + 1] * scale;
+      return metrics ? map.unproject(screenPoint(x, y, metrics)) : lonLatOfWorld(x, y);
+    }
+    function geometry(type) {
+      return result.length === 1 ? { type: type, coordinates: result[0] } : { type: 'Multi' + type, coordinates: result };
+    }
     var i;
     if (feature.type === 1) {
-      for (i = parts[feature._partStart]; i < parts[feature._partEnd]; i++) result.push(projectedCoordinate(coords, i, origin, scale, metrics));
-      return result.length === 1 ? { type: 'Point', coordinates: result[0] } : { type: 'MultiPoint', coordinates: result };
-    }
-    if (feature.type === 2) {
-      for (p = feature._partStart; p < feature._partEnd; p++) {
-        var line = [];
-        for (i = parts[p]; i < parts[p + 1]; i++) line.push(projectedCoordinate(coords, i, origin, scale, metrics));
-        if (line.length) result.push(line);
-      }
-      return result.length === 1 ? { type: 'LineString', coordinates: result[0] } : { type: 'MultiLineString', coordinates: result };
+      for (i = parts[feature._partStart]; i < parts[feature._partEnd]; i++) result.push(at(i));
+      return geometry('Point');
     }
     var current = null;
     var outerSign = 0;
-    for (p = feature._partStart; p < feature._partEnd; p++) {
-      if (parts[p + 1] - parts[p] < 3) continue;
-      var area = ringArea(coords, parts[p], parts[p + 1]);
-      var sign = area < 0 ? -1 : 1;
-      if (!outerSign && area) outerSign = sign;
-      var ring = [];
-      for (i = parts[p]; i < parts[p + 1]; i++) ring.push(projectedCoordinate(coords, i, origin, scale, metrics));
-      ring.push(ring[0].slice());
-      if (!current || sign === outerSign) {
-        current = [ring];
-        result.push(current);
-      } else current.push(ring);
+    for (var p = feature._partStart; p < feature._partEnd; p++) {
+      var start = parts[p];
+      var end = parts[p + 1];
+      if (end <= start || (metrics && feature.type === 3 && end - start < 3)) continue;
+      var line = [];
+      for (i = start; i < end; i++) line.push(at(i));
+      if (feature.type === 3) line.push(line[0].slice());
+      if (feature.type === 2 || !metrics) result.push(line);
+      else {
+        var area = ringArea(coords, start, end);
+        var sign = area < 0 ? -1 : 1;
+        if (!outerSign && area) outerSign = sign;
+        if (!current || sign === outerSign) {
+          current = [];
+          result.push(current);
+        }
+        current.push(line);
+      }
     }
-    return result.length === 1 ? { type: 'Polygon', coordinates: result[0] } : { type: 'MultiPolygon', coordinates: result };
+    if (feature.type === 2) return geometry('LineString');
+    return metrics ? geometry('Polygon') : { type: 'Polygon', coordinates: result };
   }
 
   function queryResult(feature, sourceLayer, descriptor, instruction, origin, scale, metrics) {
@@ -193,7 +192,7 @@ function createQueries({ map, screenPoint, mapMetrics, stateKey, featureStates, 
     return {
       type: 'Feature',
       id: feature.id,
-      properties: cloneProperties(feature.properties),
+      properties: cloneStyleValue(feature.properties, 0),
       geometry: featureGeometry(feature, origin, scale, metrics),
       source: geojson || (descriptor && descriptor.source) || (typeof style !== 'function' && style.report ? style.report.source : undefined),
       sourceLayer: geojson ? undefined : sourceLayer,
@@ -229,6 +228,10 @@ function createQueries({ map, screenPoint, mapMetrics, stateKey, featureStates, 
       var list = data && data.type === 'FeatureCollection' ? data.features : data && data.type === 'Feature' ? [data] : [];
       for (var g = 0; g < list.length; g++) {
         var feature = list[g];
+        if (source.promoteId != null && feature && feature.properties) {
+          feature = { ...feature };
+          promote(feature, source.promoteId);
+        }
         if (filter) {
           if (!feature) continue;
           var geometry = feature.geometry;
@@ -245,45 +248,22 @@ function createQueries({ map, screenPoint, mapMetrics, stateKey, featureStates, 
       var entry = cache[key];
       if (entry.sourceId !== id || !needed[key]) continue;
       var count = Math.pow(2, entry.z);
+      var origin = [entry.x / count, entry.y / count];
       for (var l = 0; l < entry.data.layers.length; l++) {
         var layer = entry.data.layers[l];
         if (settings.sourceLayer != null && layer.name !== settings.sourceLayer) continue;
         for (var f = 0; f < layer.features.length; f++) {
           var feature = layer.features[f];
           if (filter && !passesFilter(filter, entry.z, feature)) continue;
-          var origin = [entry.x / count, entry.y / count, 1 / count];
           results.push({
-            type: 'Feature', id: feature.id, properties: cloneProperties(feature.properties),
-            geometry: sourceGeometry(feature, origin, 1 / count / layer.extent),
+            type: 'Feature', id: feature.id, properties: cloneStyleValue(feature.properties, 0),
+            geometry: featureGeometry(feature, origin, 1 / count / layer.extent),
             source: sourceId, sourceLayer: layer.name
           });
         }
       }
     }
     return results;
-  }
-
-  // Tile units to longitude/latitude for querySourceFeatures().
-  function sourceGeometry(feature, origin, scale) {
-    var layer = feature._layer;
-    var coords = layer.coords;
-    var parts = layer.parts;
-    function at(i) { return lonLatOfWorld(origin[0] + coords[2 * i] * scale, origin[1] + coords[2 * i + 1] * scale); }
-    var result = [];
-    var p;
-    var i;
-    if (feature.type === 1) {
-      for (i = parts[feature._partStart]; i < parts[feature._partEnd]; i++) result.push(at(i));
-      return result.length === 1 ? { type: 'Point', coordinates: result[0] } : { type: 'MultiPoint', coordinates: result };
-    }
-    for (p = feature._partStart; p < feature._partEnd; p++) {
-      var line = [];
-      for (i = parts[p]; i < parts[p + 1]; i++) line.push(at(i));
-      if (feature.type === 3 && line.length) line.push(line[0].slice());
-      if (line.length) result.push(line);
-    }
-    if (feature.type === 2) return result.length === 1 ? { type: 'LineString', coordinates: result[0] } : { type: 'MultiLineString', coordinates: result };
-    return { type: 'Polygon', coordinates: result };
   }
 
   // MapLibre's query geometry: nothing (the whole view), a point, or a box

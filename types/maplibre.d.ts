@@ -98,28 +98,7 @@ declare namespace maplibre {
   type RequestTransformFunction = (url: string, resourceType: 'Style' | 'Source' | 'Tile' | 'SpriteImage' | 'SpriteJSON' | 'Glyphs' | 'Image' | string) =>
     string | { url: string; headers?: Record<string, string>; credentials?: 'same-origin' | 'include' | 'omit' } | undefined | null;
 
-  interface RenderStats {
-    mode: 'flat' | 'tilted';
-    cells: number;
-    painted: number;
-    incomplete: number;
-    cachedTiles: number;
-    cachedBytes: number;
-    failedTiles: number;
-    pendingTiles: number;
-    rasterTiles: number;
-    rasterLoading: number;
-    meshes: number;
-    pixelRatio: number;
-    worker: boolean;
-    frames: number;
-    renderMs: number;
-    demMs: number;
-    groundMs: number;
-    heatMs: number;
-    labelMs: number;
-    maxCellMs: number;
-  }
+  type RenderStats = import('./vector').RenderStats;
 
   interface MapOptions {
     offline?: offline.Cache;
@@ -310,6 +289,7 @@ declare namespace maplibre {
     cameraForBounds(bounds: LngLatBoundsLike, options?: FitBoundsOptions): { center: [number, number]; zoom: number; bearing: number; pitch: number };
     stop(): this;
     isMoving(): boolean;
+    isPitching(): boolean;
     isZooming(): boolean;
     isRotating(): boolean;
     isEasing(): boolean;

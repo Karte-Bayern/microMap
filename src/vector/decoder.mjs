@@ -144,21 +144,21 @@ function zigZagInteger(reader) {
   return safeInteger((value >> BigInt(1)) ^ -(value & BigInt(1)));
 }
 
+// Protobuf tags are field * 8 + wire type. Compare the full tag so a
+// field with a mismatched wire type still follows the unknown-field path.
 function decodeValue(bytes) {
   var reader = new Reader(bytes);
   var value = null;
   while (reader.pos < reader.end) {
     var tag = reader.varint();
-    var field = Math.floor(tag / 8);
-    var wire = tag % 8;
-    if (field === 1 && wire === 2) value = decodeText(reader.bytesValue());
-    else if (field === 2 && wire === 5) value = new DataView(reader.fixed(4).buffer, reader.bytes.byteOffset + reader.pos - 4, 4).getFloat32(0, true);
-    else if (field === 3 && wire === 1) value = new DataView(reader.fixed(8).buffer, reader.bytes.byteOffset + reader.pos - 8, 8).getFloat64(0, true);
-    else if (field === 4 && wire === 0) value = signedInteger(reader);
-    else if (field === 5 && wire === 0) value = safeInteger(reader.varint64());
-    else if (field === 6 && wire === 0) value = zigZagInteger(reader);
-    else if (field === 7 && wire === 0) value = !!reader.varint();
-    else reader.skip(wire);
+    if (tag === 1 * 8 + 2) value = decodeText(reader.bytesValue());
+    else if (tag === 2 * 8 + 5) value = new DataView(reader.fixed(4).buffer, reader.bytes.byteOffset + reader.pos - 4, 4).getFloat32(0, true);
+    else if (tag === 3 * 8 + 1) value = new DataView(reader.fixed(8).buffer, reader.bytes.byteOffset + reader.pos - 8, 8).getFloat64(0, true);
+    else if (tag === 4 * 8 + 0) value = signedInteger(reader);
+    else if (tag === 5 * 8 + 0) value = safeInteger(reader.varint64());
+    else if (tag === 6 * 8 + 0) value = zigZagInteger(reader);
+    else if (tag === 7 * 8 + 0) value = !!reader.varint();
+    else reader.skip(tag % 8);
   }
   return value;
 }
@@ -265,6 +265,12 @@ function prop(feature, key) {
   return value;
 }
 
+// Read one tag directly, without materialising all properties on MVTs.
+export function promote(feature, key) {
+  const value = prop(feature, key);
+  if (typeof value === 'string' || typeof value === 'bigint' || Number.isFinite(value)) feature.id = value;
+}
+
 function hasProp(feature, key) {
   var layer = feature._layer;
   if (!layer || feature._properties || layer.duplicateKeys) return own(feature.properties, key);
@@ -285,13 +291,11 @@ function decodeFeature(reader, end, layer, store, limits) {
   reader.end = end;
   while (reader.pos < end) {
     var tag = reader.varint();
-    var field = Math.floor(tag / 8);
-    var wire = tag % 8;
-    if (field === 1 && wire === 0) id = safeInteger(reader.varint64());
-    else if (field === 2 && wire === 2) readPacked(reader, store.tags, tagStart, limits.maxTags, bounds);
-    else if (field === 3 && wire === 0) type = reader.varint();
-    else if (field === 4 && wire === 2) readPacked(reader, commands, 0, limits.maxCommands);
-    else reader.skip(wire);
+    if (tag === 1 * 8 + 0) id = safeInteger(reader.varint64());
+    else if (tag === 2 * 8 + 2) readPacked(reader, store.tags, tagStart, limits.maxTags, bounds);
+    else if (tag === 3 * 8 + 0) type = reader.varint();
+    else if (tag === 4 * 8 + 2) readPacked(reader, commands, 0, limits.maxCommands);
+    else reader.skip(tag % 8);
   }
   reader.end = outer;
   if (type < 1 || type > 3) throw new Error('microMap.vector: unsupported feature geometry type');
@@ -312,20 +316,18 @@ function decodeLayer(reader, end, limits) {
   reader.end = end;
   while (reader.pos < end) {
     var tag = reader.varint();
-    var field = Math.floor(tag / 8);
-    var wire = tag % 8;
-    if (field === 1 && wire === 2) name = decodeText(reader.bytesValue());
-    else if (field === 2 && wire === 2) {
+    if (tag === 1 * 8 + 2) name = decodeText(reader.bytesValue());
+    else if (tag === 2 * 8 + 2) {
       if (ranges.length / 2 >= limits.maxFeatures) throw new Error('microMap.vector: tile has too many features');
       var featureEnd = reader.lengthEnd();
       // Features may precede keys/values in the message: decode them after.
       ranges.push(reader.pos, featureEnd);
       reader.pos = featureEnd;
-    } else if (field === 3 && wire === 2) keys.push(decodeText(reader.bytesValue()));
-    else if (field === 4 && wire === 2) values.push(decodeValue(reader.bytesValue()));
-    else if (field === 5 && wire === 0) extent = reader.varint();
-    else if (field === 15 && wire === 0) version = reader.varint();
-    else reader.skip(wire);
+    } else if (tag === 3 * 8 + 2) keys.push(decodeText(reader.bytesValue()));
+    else if (tag === 4 * 8 + 2) values.push(decodeValue(reader.bytesValue()));
+    else if (tag === 5 * 8 + 0) extent = reader.varint();
+    else if (tag === 15 * 8 + 0) version = reader.varint();
+    else reader.skip(tag % 8);
   }
   if (!name) throw new Error('microMap.vector: MVT layer has no name');
   if (version !== 2) throw new Error('microMap.vector: only MVT version 2 is supported');
@@ -380,12 +382,10 @@ function decodeMVT(input, options) {
   var layers = [];
   while (reader.pos < reader.end) {
     var tag = reader.varint();
-    var field = Math.floor(tag / 8);
-    var wire = tag % 8;
-    if (field === 3 && wire === 2) {
+    if (tag === 3 * 8 + 2) {
       if (layers.length >= limits.maxLayers) throw new Error('microMap.vector: tile has too many layers');
       layers.push(decodeLayer(reader, reader.lengthEnd(), limits));
-    } else reader.skip(wire);
+    } else reader.skip(tag % 8);
   }
   return { layers: layers };
 }

@@ -10,5 +10,5 @@
     "types": [],
     "skipLibCheck": false
   },
-  "files": ["../types-check/usage.ts"]
+  "files": ["../types-check/usage.ts", "../types-check/modules.ts"]
 }

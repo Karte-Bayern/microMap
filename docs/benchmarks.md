@@ -16,9 +16,11 @@ Chrome if Playwright's Chromium is missing.
 
 The checks run offline. Playwright serves local files directly from the
 checkout, without a web server, tile downloads, or API keys. The raster and
-vector smoke tests run the minified scripts. The consumer and terrain tests
-run both source and minified scripts. The consumer test uses a device scale
-factor of 2 to exercise the pixel-ratio caps. Other pages use 1.
+vector smoke tests run the minified scripts. Consumer, terrain, offline
+cache, offline map and worker tests run both source and minified scripts.
+Consumer and worker tests use a device scale factor of 2 to exercise the
+pixel-ratio caps and adaptive resolution. Other pages use 1. The
+[compatibility checks](compatibility.md) exercise the built ES module.
 
 The runner writes `browser-results/report.json`. The Pages workflow runs the
 checks once on Node.js 22 and uploads this file as the `browser-results`

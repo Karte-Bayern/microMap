@@ -47,7 +47,7 @@ try {
   await writeFile(join(temporary, 'package.json'), '{"private":true}\n');
   npm(['install', '--offline', '--ignore-scripts', '--no-audit', '--no-fund', '--package-lock=false',
     join(temporary, packed.filename)], temporary);
-  const assertions = Object.keys(pkg.exports).map(subpath => {
+  const assertions = Object.keys(pkg.exports).filter(subpath => subpath !== './vector-tools').map(subpath => {
     const name = pkg.name + (subpath === '.' ? '' : subpath.slice(1));
     return `assert.ok(require(${JSON.stringify(name)}), ${JSON.stringify(name)});`;
   }).join('\n');
@@ -63,6 +63,38 @@ try {
 import { Map, Marker, LngLat, getVersion } from ${JSON.stringify(pkg.name + '/bundle')};
 if (typeof Map !== 'function' || typeof Marker !== 'function' || new LngLat(1, 2).lat !== 2 || !getVersion()) throw new Error('bundle exports');`);
   execFileSync(process.execPath, ['bundle-smoke.mjs'], { cwd: temporary, stdio: 'pipe' });
+  // The ESM-only helpers must be usable without constructing a map, and
+  // importing only the decoder must discard the style and rendering code.
+  const utilities = JSON.stringify(pkg.name + '/vector-tools');
+  await writeFile(join(temporary, 'utilities.mjs'), `import { decodeMVT, evaluateExpression, basicStyle } from ${utilities};
+if (decodeMVT(new Uint8Array()).layers.length || !basicStyle().length ||
+    evaluateExpression(['get', 'name'], { properties: { name: 'Isar' } }) !== 'Isar')
+  throw new Error('vector-tools exports');`);
+  execFileSync(process.execPath, ['utilities.mjs'], { cwd: temporary });
+  const decoder = await build({ absWorkingDir: temporary, write: false, metafile: true, minify: true,
+    stdin: { contents: `export { decodeMVT } from ${utilities}`, resolveDir: temporary },
+    bundle: true, platform: 'browser', format: 'esm', target: 'es2018', logLevel: 'silent' });
+  const inputs = Object.values(decoder.metafile.outputs)[0].inputs;
+  assert.ok(Object.keys(inputs).some(file => file.endsWith('/decoder.mjs')), 'decoder missing from bundle');
+  for (const [file, info] of Object.entries(inputs)) {
+    if (info.bytesInOutput && file !== '<stdin>') assert.match(file, /\/(decoder|util|tools)\.mjs$/, 'unexpected decoder dependency');
+  }
+  // Check both NodeNext resolution modes on an actual installed package.
+  // Relative paths into the checkout could otherwise mask missing types.
+  await writeFile(join(temporary, 'modules.cts'), await readFile(join(root, 'types-check/modules.ts')));
+  await writeFile(join(temporary, 'imports.mts'), `import core, { Map, Marker, vector } from ${JSON.stringify(bundleName)};
+import { decodeMVT, evaluateExpression, basicStyle } from ${utilities};
+const base = core('map', { tiles: false });
+const map = new Map({ container: 'map', adaptiveQuality: true });
+new Marker().setLngLat(map.getCenter()).addTo(map);
+vector(base, { tiles: false, style: basicStyle() });
+const count: number = decodeMVT(new Uint8Array(0)).layers.length;
+evaluateExpression(['zoom'], { zoom: count });`);
+  const config = JSON.parse(await readFile(join(root, 'types/tsconfig.json'), 'utf8'));
+  config.files = ['modules.cts', 'imports.mts'];
+  await writeFile(join(temporary, 'tsconfig.json'), JSON.stringify(config));
+  execFileSync(process.execPath, [join(root, 'node_modules/typescript/bin/tsc'), '-p', 'tsconfig.json'],
+    { cwd: temporary, stdio: 'inherit' });
   const entry = `import microMap from ${JSON.stringify(pkg.name)};
 import vector from ${JSON.stringify(pkg.name + '/vector')};
 import geojson from ${JSON.stringify(pkg.name + '/geojson')};
@@ -86,7 +118,7 @@ if (!sources.bayernRaster().tiles[0].includes('/smerc/') || sources.osm().tileSi
   await build({ absWorkingDir: temporary, entryPoints: ['smoke.mjs'], outfile: bundle,
     bundle: true, platform: 'browser', format: 'cjs', target: 'es2018', logLevel: 'silent' });
   execFileSync(process.execPath, [bundle], { cwd: temporary, stdio: 'pipe' });
-  console.log(`${pkg.name}@${pkg.version}: ${files.size} files, ${packed.size} bytes packed; install, exports and browser bundle passed.`);
+  console.log(`${pkg.name}@${pkg.version}: ${files.size} files, ${packed.size} bytes packed; install, exports, types and browser bundle passed. Standalone decoder: ${decoder.outputFiles[0].contents.length} bytes.`);
 } finally {
   await rm(temporary, { recursive: true, force: true });
 }

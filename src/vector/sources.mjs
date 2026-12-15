@@ -3,15 +3,20 @@ import { cloneStyleValue } from './style.mjs';
 import { styleError } from './expressions.mjs';
 import { root } from './util.mjs';
 
+// Virtual tiles may outlive removeSource followed by addSource with the
+// same id. Never let a replacement reuse a previous snapshot's revision.
+let revision = 0;
+
 // Keep the synchronous API for edits. URL sources and explicit asynchronous
 // replacements publish the complete projection, index and clusters at once.
 export function geoJSONSource(settings, maxFeatures, maxCoordinates, notify) {
   const { clusterRadius, clusterMaxZoom, clusterMinPoints, clusterProperties } = settings;
-  const cluster = settings.cluster && { clusterRadius, clusterMaxZoom, clusterMinPoints, clusterProperties };
-  const entry = { settings, version: 0 };
+  const cluster = settings.cluster && cloneStyleValue({ clusterRadius, clusterMaxZoom, clusterMinPoints, clusterProperties }, 0);
+  const promoteId = typeof settings.promoteId === 'string' ? settings.promoteId : null;
+  const entry = { promoteId, version: 0 };
   let ticket;
   function job(data, text) {
-    return { data, text, cluster, maxFeatures, maxCoordinates };
+    return { data, text, cluster, promoteId, maxFeatures, maxCoordinates };
   }
   function cancel() {
     if (ticket && ticket.abort) ticket.abort();
@@ -21,7 +26,7 @@ export function geoJSONSource(settings, maxFeatures, maxCoordinates, notify) {
   function publish(result, url) {
     cancel();
     Object.assign(entry, result);
-    entry.version++;
+    entry.version = ++revision;
     entry.url = url;
   }
   function snapshot(data) {

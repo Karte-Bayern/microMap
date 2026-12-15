@@ -37,6 +37,7 @@ See [modules](modules.md).
 | Option | Default | Purpose |
 | --- | --- | --- |
 | `tiles` | required | XYZ URL template, `(z, x, y) => url`, or `false` for a vector/overlay-only map |
+| `offline` | off | Optional [IndexedDB cache](offline.md) for eligible public raster requests |
 | `scheme` | `xyz` | Tile-row direction: `xyz` from north, `tms` from south |
 | `center`, `zoom` | `[0, 0]`, `0` | Initial position and fractional zoom |
 | `minZoom`, `maxZoom` | `0`, `19` | Camera zoom limits |
@@ -85,8 +86,10 @@ the source; omitting `scheme` on a replacement defaults to `xyz`.
 | `resize()` | Re-read container size |
 | `destroy()` | Release the map, listeners and requests |
 
-Common events include `click`, `move`, `moveend`, `zoom`, `zoomend`, `resize`
-and `boxselect`. Core click events contain `lonLat` and container-pixel `point`:
+Camera changes emit `move` and any applicable `zoom`, `rotate` and `pitch`
+events. Each has a start and end event, such as `zoomstart` and `zoomend`.
+Unchanged views stay silent. Other common events are `resize`, `boxselect`
+and `click`. Core clicks contain `lonLat` and container-pixel `point`.
 
 ```js
 function showPosition(event) { console.log(event.lonLat); }

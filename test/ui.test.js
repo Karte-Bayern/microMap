@@ -541,7 +541,7 @@ test('ui distribution has its own package entry and size budget', () => {
   const minified = fs.readFileSync(path.join(root, 'lib/microMap.ui.min.js'));
   assert.ok(zlib.gzipSync(minified, { level: 9 }).length < 16384);
   const packageJson = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-  assert.equal(packageJson.exports['./ui'], './lib/microMap.ui.js');
+  assert.deepEqual(packageJson.exports['./ui'], { types: './types/ui.d.ts', default: './lib/microMap.ui.js' });
   assert.ok(packageJson.files.includes('lib'));
   const vm = require('node:vm');
   const sandbox = { microMap: function () {} };

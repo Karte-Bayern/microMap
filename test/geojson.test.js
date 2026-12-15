@@ -363,7 +363,7 @@ test('generated field distribution stays optional and below its size budget', ()
   assert.ok(zlib.gzipSync(minified, { level: 9 }).length < 4096);
   assert.equal(typeof require(minifiedPath), 'function');
   const packageJson = JSON.parse(fs.readFileSync(path.join(projectRoot, 'package.json'), 'utf8'));
-  assert.equal(packageJson.exports['./field'], './lib/microMap.field.js');
+  assert.deepEqual(packageJson.exports['./field'], { types: './types/field.d.ts', default: './lib/microMap.field.js' });
   assert.ok(packageJson.files.includes('lib'));
   assert.equal(Object.keys(packageJson.dependencies || {}).length, 0);
 });
@@ -376,7 +376,7 @@ test('generated GeoJSON distribution has a separate package entry and budget', (
   delete require.cache[minifiedPath];
   assert.equal(typeof require(minifiedPath), 'function');
   const packageJson = JSON.parse(fs.readFileSync(path.join(projectRoot, 'package.json'), 'utf8'));
-  assert.equal(packageJson.exports['./geojson'], './lib/microMap.geojson.js');
+  assert.deepEqual(packageJson.exports['./geojson'], { types: './types/geojson.d.ts', default: './lib/microMap.geojson.js' });
   assert.ok(packageJson.files.includes('lib'));
 });
 

@@ -81,6 +81,146 @@ function assertCenter(actual, expected) {
   assert.ok(Math.abs(actual[1] - expected[1]) < 1e-8, `latitude ${actual[1]} != ${expected[1]}`);
 }
 
+function watchCamera(map) {
+  const events = [];
+  for (const name of ['move', 'zoom', 'rotate', 'pitch']) {
+    for (const suffix of ['start', '', 'end']) map.on(name + suffix, event => events.push(event.type));
+  }
+  return events;
+}
+
+test('one jump publishes the entire camera once and skips unchanged values', () => {
+  const { map } = createMap({ zoom: 8, maxPitch: 40 });
+  const camera = microMapCamera(map);
+  const events = watchCamera(map);
+  const states = [];
+  map.on('move', () => states.push(map.getCameraState()));
+  camera.jumpTo({ center: [12, 48], zoom: 10, bearing: -10, pitch: 65 });
+  assert.deepEqual(events, [
+    'movestart', 'zoomstart', 'rotatestart', 'pitchstart', 'move', 'zoom', 'rotate', 'pitch',
+    'moveend', 'zoomend', 'rotateend', 'pitchend'
+  ]);
+  assert.equal(states.length, 1);
+  assertCenter(states[0].center, [12, 48]);
+  assert.deepEqual([states[0].zoom, states[0].bearing, states[0].pitch], [10, 350, 40]);
+  events.length = 0;
+  camera.jumpTo({ center: map.getCenter(), zoom: 10, bearing: 350, pitch: 50 });
+  assert.deepEqual(events, []);
+  map.setCenter([13, 48]);
+  assert.deepEqual(events, ['movestart', 'move', 'moveend']);
+  map.destroy();
+});
+
+test('an unchanged camera anchored across the date line stays idle', t => {
+  const { map } = createMap({ center: [179, 0], zoom: 3 });
+  t.after(() => map.destroy());
+  const camera = microMapCamera(map);
+  const events = watchCamera(map);
+  camera.jumpTo({ around: [-179, 0] });
+  camera.jumpTo({ center: map.getCenter() });
+  assert.deepEqual(events, []);
+});
+
+test('a gesture starts once, preserves its original event and closes on pointer cancellation', () => {
+  const { map, container } = createMap({ inertia: false });
+  const events = watchCamera(map);
+  map.on('movestart', event => assert.equal(event.originalEvent.type, 'pointermove'));
+  container.dispatch('pointerdown', { clientX: 120, clientY: 100 });
+  for (const x of [126, 128, 132]) container.dispatch('pointermove', { clientX: x, clientY: 100 });
+  container.dispatch('pointercancel');
+  assert.deepEqual(events, ['movestart', 'move', 'move', 'move', 'moveend']);
+  events.length = 0;
+  container.dispatch('pointerdown', { button: 2, clientX: 120, clientY: 100 });
+  container.dispatch('pointermove', { clientX: 160, clientY: 90 });
+  container.dispatch('pointermove', { clientX: 175, clientY: 85 });
+  container.dispatch('pointerup');
+  assert.deepEqual(events, ['movestart', 'rotatestart', 'pitchstart', 'move', 'rotate', 'pitch',
+    'move', 'rotate', 'pitch', 'moveend', 'rotateend', 'pitchend']);
+  map.destroy();
+});
+
+test('wheel zoom and keyboard pan each finish one camera cycle', () => {
+  const { map, container } = createMap({ zoom: 8 });
+  const events = watchCamera(map);
+  container.dispatch('wheel', { clientX: 80, clientY: 130, deltaY: 100 });
+  container.dispatch('keydown', { key: 'ArrowRight' });
+  assert.deepEqual(events, ['movestart', 'zoomstart', 'move', 'zoom', 'moveend', 'zoomend',
+    'movestart', 'move', 'moveend']);
+  map.destroy();
+});
+
+for (const method of ['easeTo', 'flyTo']) {
+  for (const pitch of [0, 50]) {
+    test(method + ' preserves around at pitch ' + pitch + ' throughout an animated zoom', async t => {
+      // Deterministic progress even if the host misses a frame deadline.
+      let clock = 0;
+      t.mock.method(Date, 'now', () => clock += 20);
+      const { map } = createMap({ center: [179.99, 48], zoom: 8, pitch, bearing: pitch ? 30 : 0, zoomSnap: 1 });
+      const camera = microMapCamera(map);
+      const pixel = [182, 98];
+      const [lng, lat] = map.unproject(pixel);
+      const around = { lng, lat };
+      const events = watchCamera(map);
+      const positions = [];
+      map.on('move', () => positions.push(map.project([lng, lat])));
+      try {
+        camera[method]({ around, zoom: 10.7, bearing: pitch ? -15 : 0, pitch: pitch ? 32 : 0,
+          duration: 100, essential: true });
+        for (let i = 0; camera.isEasing() && i < 100; i++) await wait(5);
+        assert.equal(camera.isEasing(), false);
+        assert.equal(map.getZoom(), 11, 'the last frame uses the snapped zoom');
+        assert.ok(positions.length >= 2);
+        for (const projected of positions) assertCenter(projected, pixel);
+        for (const name of ['move', 'zoom', 'rotate', 'pitch']) {
+          const count = pitch || name === 'move' || name === 'zoom' ? 1 : 0;
+          assert.equal(events.filter(type => type === name + 'start').length, count);
+          assert.equal(events.filter(type => type === name + 'end').length, count);
+        }
+        camera[method]({ around: [lng, lat], center: [0, 0], zoom: 30, duration: 0 });
+        assert.equal(map.getZoom(), map.getMaxZoom());
+        assertCenter(map.project([lng, lat]), pixel);
+        assert.throws(() => camera[method]({ around: [NaN, 0], zoom: 9 }), /around/);
+      } finally { map.destroy(); }
+    });
+  }
+}
+
+test('cancelling a camera closes pending events immediately and only once', { timeout: 3000 }, async t => {
+  let clock = 0;
+  t.mock.method(Date, 'now', () => clock += 20);
+  const { map } = createMap({ zoom: 6 });
+  const camera = microMapCamera(map);
+  const events = watchCamera(map);
+  try {
+    camera.easeTo({ zoom: 9, duration: 1000, essential: true });
+    await new Promise(resolve => map.once('zoom', resolve));
+    camera.cancelCamera().cancelCamera();
+    assert.deepEqual(events, ['movestart', 'zoomstart', 'move', 'zoom', 'moveend', 'zoomend']);
+    const zoom = map.getZoom();
+    await map.whenIdle();
+    assert.equal(map.getZoom(), zoom);
+    assert.equal(events.length, 6);
+    camera.jumpTo({ pitch: 25 });
+    assert.deepEqual(events.slice(6), ['movestart', 'pitchstart', 'move', 'pitch', 'moveend', 'pitchend']);
+  } finally { map.destroy(); }
+});
+
+test('stopping from a start handler never ends a partially dispatched frame', { timeout: 3000 }, async t => {
+  let clock = 0;
+  t.mock.method(Date, 'now', () => clock += 20);
+  const { map } = createMap({ zoom: 6 });
+  const camera = microMapCamera(map);
+  const events = watchCamera(map);
+  try {
+    map.once('movestart', camera.cancelCamera);
+    camera.flyTo({ zoom: 9, duration: 1000, essential: true });
+    await new Promise(resolve => map.once('zoomend', resolve));
+    assert.equal(camera.isEasing(), false);
+    assert.ok(map.getZoom() < 9);
+    assert.deepEqual(events, ['movestart', 'zoomstart', 'move', 'zoom', 'moveend', 'zoomend']);
+  } finally { map.destroy(); }
+});
+
 test('camera adapter supports bounded jump/ease/pan operations', async () => {
   const { map } = createMap({ center: [179, 0] });
   const camera = microMapCamera(map);

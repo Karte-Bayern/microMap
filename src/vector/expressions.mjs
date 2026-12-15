@@ -680,4 +680,15 @@ function compileProperty(name, value) {
   return compileExpression(value);
 }
 
+// Evaluate a single feature using the same compilation rules as the renderer.
+// Supplying a property also enables its legacy functions and "{token}" strings.
+export function evaluateExpression(expression, input) {
+  input = input || {};
+  var node = input.property ? compileProperty(String(input.property), expression)
+    : isExpression(expression) ? compileExpression(expression, 0, Object.create(null)) : constantNode(expression);
+  var types = { Point: 1, LineString: 2, Polygon: 3 };
+  var feature = { properties: input.properties || {}, id: input.id == null ? null : input.id, type: types[input.geometryType] || 1, _state: input.state || null };
+  return node.fn({ zoom: input.zoom == null ? 0 : +input.zoom, feature: feature });
+}
+
 export { styleError, compileCondition, compileProperty, toNumber, parseColor, compileExpression, GEOMETRY_TYPES, number, isExpression, constantNode };

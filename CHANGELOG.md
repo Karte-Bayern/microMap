@@ -1,5 +1,14 @@
 # microMap release history
 
+## 0.6.0
+
+- Add a native, tree-shakable `/vector-tools` entry for MVT decoding, expressions and basic styles. Check the decoder's dependency footprint against the installed package.
+- Supply declarations for every optional module and separate the callable CommonJS bundle from the named ES module exports. Test both import modes after packing.
+- Keep camera transitions anchored with `around`. Emit start, change and end events for the axes that moved, including interrupted animations. Keep an unchanged view quiet across the date line.
+- Support `promoteId` for GeoJSON and vector sources. Isolate nested query properties and prevent stale source handles, geometry and feature state from leaking into replacement sources.
+- Emit render events after painting, report inline edits, cancel superseded style requests and restore readiness when style loading fails. Markers and popups return full coordinates when using the MapLibre API.
+- Verify the [compatibility matrix](docs/compatibility.md) against the built ES module in Chromium. Refresh the website's gzip measurements from each build.
+
 ## 0.5.0
 
 - Add an opt-in IndexedDB cache for selected public map resources, with freshness and storage limits, cancellation and three retrieval modes.

@@ -500,3 +500,76 @@ test('camera helpers, zoom and pitch limits and querySourceFeatures', async () =
   assert.deepEqual(map.getLayersOrder(), ['background', 'roads', 'extra-roads']);
   map.remove();
 });
+
+test('runtime edits report completed frames and avoid redundant style events', { timeout: 3500 }, async t => {
+  const { map } = createMap({ style: { version: 8, sources: {}, layers: [] } });
+  t.after(() => map.remove());
+  await map.once('idle');
+  map.addSource('places', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+  map.addLayer({ id: 'dot', source: 'places', type: 'circle' });
+  await map.once('idle');
+  const events = [];
+  for (const type of ['render', 'data', 'styledata', 'sourcedata', 'idle']) {
+    map.on(type, event => events.push([type, event.dataType, map.getRenderStats().frames]));
+  }
+  const before = map.getRenderStats().frames;
+  const idle = map.once('idle');
+  map.setPaintProperty('dot', 'circle-radius', 12).setPaintProperty('dot', 'circle-radius', 12);
+  map.getSource('places').setData({ type: 'Point', coordinates: [0, 0] });
+  await idle;
+  assert.deepEqual(events.filter(([type]) => type === 'data').map(e => e[1]), ['style', 'source']);
+  assert.equal(events.filter(([type]) => type === 'styledata').length, 1);
+  assert.equal(events.filter(([type]) => type === 'sourcedata').length, 1);
+  assert.ok(events.find(([type]) => type === 'render')[2] > before);
+  assert.equal(events.at(-1)[0], 'idle');
+  const repaint = map.once('render');
+  map.triggerRepaint();
+  assert.equal((await repaint).target, map);
+});
+
+test('failed style replacements leave the active style editable and able to settle', { timeout: 3500 }, async t => {
+  const { map } = createMap({
+    style: { version: 8, sources: {}, layers: [{ id: 'bg', type: 'background' }] },
+    fetch() { throw new Error('network unavailable'); }
+  });
+  t.after(() => map.remove());
+  await map.once('idle');
+  for (const [style, expected, color] of [
+    [{ version: 7, sources: {}, layers: [] }, /version 8/, '#b22'],
+    ['/offline.json', /network unavailable/, '#22b']
+  ]) {
+    const failed = map.once('error');
+    map.setStyle(style);
+    assert.equal(map.loaded(), false);
+    assert.match((await failed).error.message, expected);
+    assert.equal(map.isStyleLoaded(), true);
+    const changed = map.once('styledata');
+    const idle = map.once('idle');
+    map.setPaintProperty('bg', 'background-color', color);
+    await changed;
+    await idle;
+    assert.equal(map.getPaintProperty('bg', 'background-color'), color);
+    assert.equal(map.loaded(), true);
+  }
+});
+
+test('superseding a style or removing the map aborts pending style and TileJSON fetches', { timeout: 3000 }, async t => {
+  const signals = [];
+  let started;
+  const tileJSON = new Promise(resolve => { started = resolve; });
+  const { map } = createMap({ style: '/old.json', fetch(url, { signal }) {
+    signals.push(signal);
+    if (url.endsWith('tiles.json')) started();
+    return new Promise((resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason)));
+  } });
+  t.after(() => map.remove());
+  const errors = [];
+  map.on('error', event => errors.push(event.error));
+  map.setStyle({ version: 8, sources: { base: { type: 'vector', url: '/tiles.json' } }, layers: [] });
+  assert.equal(signals[0].aborted, true);
+  await tileJSON;
+  map.remove();
+  assert.equal(signals[1].aborted, true);
+  await wait(5);
+  assert.deepEqual(errors, []);
+});

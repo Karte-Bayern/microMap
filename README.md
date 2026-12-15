@@ -9,7 +9,7 @@ A lightweight, dependency-free JavaScript map library with a **MapLibre-shaped
 API for a documented subset of MapLibre GL JS**. It renders MapLibre style
 documents (vector, GeoJSON and raster sources, sprites, expressions) with a
 real perspective camera, 3D buildings, markers, popups and controls — in about
-130 KB (min+gzip) for the general-purpose bundle, or from 16 KB for a raster-only map. MIT
+125 KB (min+gzip) for the general-purpose bundle, or from 16 KB for a raster-only map. MIT
 licensed.
 
 ```js
@@ -52,12 +52,12 @@ map.on('load', () => {
 - **Rendering under load.** [Worker processing and adaptive resolution](docs/maplibre.md#rendering-under-load)
   let applications move GeoJSON preparation off the main thread and reduce
   the rendering cost of panning on high-density screens.
-- **Typed.** TypeScript declarations for the core, the MapLibre API and the
-  bundle are included.
+- **Typed.** TypeScript declarations cover the core, every optional module
+  and the CommonJS and native ES module bundle entry points.
 
-| | microMap 0.5 | MapLibre GL JS 6 |
+| | microMap 0.6 | MapLibre GL JS 6 |
 | --- | --- | --- |
-| Download (min+gzip, general-purpose bundle) | ~130 KB | ~156 KB (main + worker) |
+| Download (min+gzip, general-purpose bundle) | ~125 KB | ~156 KB (main + worker) |
 | Raster-only map | ~16 KB | ~156 KB |
 | Runtime dependencies | none | several |
 | Rendering | Canvas 2D tiles, CSS 3D compositing, WebGL for buildings | WebGL / WebGPU |
@@ -77,6 +77,7 @@ npm install @karte.bayern/micromap
 | `@karte.bayern/micromap/bundle` | ES module with MapLibre-style named exports (`Map`, `Marker`, …) |
 | `@karte.bayern/micromap/maplibre` | The same API as a CommonJS module sharing the separately imported modules |
 | `@karte.bayern/micromap` | The core camera and raster map, `microMap(container, options)` |
+| `@karte.bayern/micromap/vector-tools` | Tree-shakable native ES module for MVT decoding, expressions and basic styles without a DOM |
 | `@karte.bayern/micromap/<module>` | Optional modules: `vector`, `geojson`, `ui`, `camera`, `raster`, `pmtiles`, … |
 
 Without a bundler, load `dist/micromap.min.js` (classic script, global
@@ -100,7 +101,8 @@ attribution; the map shows the attribution of the sources a style uses.
 
 ## Documentation
 
-- [Migrating from MapLibre GL JS](docs/maplibre.md) — compatibility matrix
+- [Migrating from MapLibre GL JS](docs/maplibre.md) and [tested compatibility matrix](docs/compatibility.md)
+- [Offline map caching](docs/offline.md)
 - [Core API](docs/reference.md) — camera, raster tiles, events, limits
 - [Optional modules](docs/modules.md) — vector styles, GeoJSON, UI, PMTiles…
 - [Elevation and heatmap layers](docs/modules.md#elevation-and-heatmap-style-layers) — DEM encodings and style examples
@@ -126,9 +128,9 @@ and are not part of the source repository. Edit vector renderer sources in
 `src/vector/*.mjs`. The build generates `lib/microMap.vector.js` for script
 and CommonJS users. After editing modules run `npm run build`. Use
 `npm run check:browser` for local Canvas pixel checks and pan benchmarks.
-For rendering or interaction changes also open the relevant
-`test/` or `demo/` page in a browser: automated tests use simulated DOM and
-Canvas APIs and verify behaviour, not pixels.
+The build refreshes the gzip sizes on `index.html`. Run
+`node tools/build.mjs --check` to check the generated files without writing.
+The browser suite uses Chromium. The Node suite simulates the DOM and Canvas.
 Test files run serially so their simulated animation timers do not compete
 across processes on busy machines.
 

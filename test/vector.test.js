@@ -1436,7 +1436,7 @@ test('optional vector distribution has its own package entry and size budget', (
   const minified = fs.readFileSync(path.join(projectRoot, 'lib/microMap.vector.min.js'));
   assert.ok(zlib.gzipSync(minified, { level: 9 }).length < 65536);
   const packageJson = JSON.parse(fs.readFileSync(path.join(projectRoot, 'package.json'), 'utf8'));
-  assert.equal(packageJson.exports['./vector'], './lib/microMap.vector.js');
+  assert.deepEqual(packageJson.exports['./vector'], { types: './types/vector.d.ts', default: './lib/microMap.vector.js' });
   assert.ok(packageJson.files.includes('lib'));
 });
 

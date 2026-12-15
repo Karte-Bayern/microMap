@@ -4,6 +4,7 @@ import { Script } from 'node:vm';
 import { build as bundle, transform } from 'esbuild';
 import { minify } from 'terser';
 import { vectorScript } from './vector-build.mjs';
+import { updateSiteSizes } from './site-sizes.mjs';
 import { mkdir } from 'node:fs/promises';
 
 const packageUrl = new URL('../package.json', import.meta.url);
@@ -324,5 +325,6 @@ for (const item of bundles) {
   }
 }
 
+await updateSiteSizes(report, checkOnly, [...builds, ...bundles]);
 console.log(JSON.stringify(report, null, 2));
 if (failed) process.exitCode = 1;

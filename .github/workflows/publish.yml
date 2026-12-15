@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'v0.5.0'
+        description: 'v0.6.0'
         required: true
         type: string
 
