@@ -1,6 +1,6 @@
 import { newLayer, VectorFeature, decodeMVT, promote } from './decoder.mjs';
-import { root } from './util.mjs';
-import { projectGeoJSON } from './geojson.mjs';
+import { vectorError, root } from './util.mjs';
+import { projectGeoJSON, unpackPoints } from './geojson.mjs';
 import { buildIndex } from './spatial-index.mjs';
 import { clusterSource } from './clustering.mjs';
 
@@ -52,7 +52,7 @@ function packTile(tile) {
 }
 
 function unpackTile(packed) {
-  if (!Array.isArray(packed)) throw new Error('microMap.vector: invalid worker response');
+  if (!Array.isArray(packed)) throw vectorError('invalid worker response');
   var layers = [];
   for (var l = 0; l < packed.length; l++) {
     var value = packed[l];
@@ -75,7 +75,20 @@ function workerMessage(data) {
     if (data.geojson) {
       const source = prepareGeoJSON(data.geojson);
       const index = source.indexes[-1];
-      return { message: { id: data.id, source }, transfer: index ? [index.order.buffer, index.bounds.buffer] : [] };
+      const transfer = index ? [index.order.buffer, index.bounds.buffer] : [];
+      // Only a new client opts into this wire format. Keep workerMessage()
+      // and the responses handled by older clients unchanged.
+      if (data.compact) source.promoteId = data.geojson.promoteId;
+      const items = source.features, list = source.data.features;
+      if (data.compact && index && source.data.type === 'FeatureCollection' && list.length === items.length &&
+          items.every((f, i) => f.original === list[i] && f.type === 1 && f.parts.length === 1)) {
+        const xy = new Float64Array(items.length * 2);
+        for (let i = 0; i < items.length; i++) xy.set(items[i].parts[0], i * 2);
+        transfer.push(xy.buffer);
+        source.features = xy;
+        if (!data.geojson.text) source.data = null;
+      }
+      return { message: { id: data.id, source }, transfer };
     }
     var packed = packTile(decodeMVT(data.buffer, data.limits));
     return { message: { id: data.id, layers: packed.layers }, transfer: packed.transfer };
@@ -108,7 +121,11 @@ function decoderPool(url) {
       if (data.error) job.reject(new Error(data.error));
       else {
         try {
-          job.resolve(job.geojson ? data.source : unpackTile(data.layers));
+          // Older standalone scripts decode only MVT or omit promoteId.
+          // Keep the worker active for any jobs it does understand.
+          if (job.geojson && !data.source) pool.mvtOnly = true;
+          if (job.geojson && (!data.source || (job.geojson.promoteId != null && data.source.promoteId == null))) job.resolve(job.fallback());
+          else job.resolve(job.geojson ? data.source : unpackTile(data.layers));
         } catch (error) {
           job.reject(error);
         }
@@ -139,7 +156,7 @@ function failPool(pool) {
 function releasePool(pool) {
   if (!pool || --pool.users > 0) return;
   if (pool.worker) pool.worker.terminate();
-  pool.jobs.forEach(job => job.reject(new Error('microMap.vector: worker released')));
+  pool.jobs.forEach(job => job.reject(vectorError('worker released')));
   pool.jobs.clear();
   decoderPools.delete(pool.url);
 }
@@ -150,8 +167,14 @@ function decodeWith(pool, buffer, options) {
   return dispatch(pool, { buffer, limits }, () => decodeMVT(buffer, limits));
 }
 
-export function prepareWith(pool, geojson) {
-  return dispatch(pool, { geojson }, () => prepareGeoJSON(geojson));
+export async function prepareWith(pool, geojson) {
+  if (!pool || pool.failed || pool.mvtOnly) return prepareGeoJSON(geojson);
+  const source = await dispatch(pool, { geojson, compact: true }, () => prepareGeoJSON(geojson));
+  if (source.features instanceof Float64Array) {
+    if (!source.data) source.data = geojson.data;
+    source.features = unpackPoints(source.data, source.features, geojson.promoteId);
+  }
+  return source;
 }
 
 function dispatch(pool, payload, fallback) {
@@ -162,7 +185,7 @@ function dispatch(pool, payload, fallback) {
     }
     var id = payload.id = pool.next++;
     // The buffer is copied, not moved, so a failing worker can fall back.
-    pool.jobs.set(id, { resolve, reject, fallback, geojson: !!payload.geojson });
+    pool.jobs.set(id, { resolve, reject, fallback, geojson: payload.geojson });
     try { pool.worker.postMessage(payload); }
     catch (error) {
       pool.jobs.delete(id);

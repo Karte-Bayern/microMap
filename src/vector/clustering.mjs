@@ -1,4 +1,4 @@
-import { clamp, finite } from './util.mjs';
+import { vectorError, clamp, finite } from './util.mjs';
 import { styleError, compileExpression } from './expressions.mjs';
 import { evalContext, cloneStyleValue } from './style.mjs';
 
@@ -129,7 +129,7 @@ function clusterLeaves(entry, out) {
 }
 function clusterById(run, clusterId) {
   var cluster = run.clusters.get(+clusterId);
-  if (!cluster) throw new Error('microMap.vector: no cluster with id ' + clusterId);
+  if (!cluster) throw vectorError('no cluster with id ' + clusterId);
   return cluster;
 }
 

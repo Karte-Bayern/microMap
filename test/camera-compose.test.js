@@ -205,6 +205,46 @@ test('cancelling a camera closes pending events immediately and only once', { ti
   } finally { map.destroy(); }
 });
 
+test('cancellation inside an easing callback cannot publish another camera frame', { timeout: 3000 }, async t => {
+  let clock = 0;
+  t.mock.method(Date, 'now', () => clock += 20);
+  const { map } = createMap({ zoom: 6 });
+  const camera = microMapCamera(map);
+  const events = watchCamera(map);
+  let calls = 0;
+  try {
+    const ended = new Promise(resolve => map.once('zoomend', resolve));
+    camera.easeTo({ zoom: 9, duration: 1000, essential: true, easing(k) {
+      if (++calls === 2) camera.cancelCamera();
+      return k;
+    } });
+    await ended;
+    assert.deepEqual(events, ['movestart', 'zoomstart', 'move', 'zoom', 'moveend', 'zoomend']);
+    assert.equal(camera.isEasing(), false);
+    await map.whenIdle();
+  } finally { map.destroy(); }
+});
+
+test('a follow-up transition started by moveend supersedes the interrupting request', { timeout: 3000 }, async t => {
+  let clock = 0;
+  t.mock.method(Date, 'now', () => clock += 20);
+  const { map } = createMap({ zoom: 6 });
+  const camera = microMapCamera(map);
+  const events = watchCamera(map);
+  try {
+    camera.easeTo({ zoom: 8, duration: 1000, essential: true });
+    await new Promise(resolve => map.once('zoom', resolve));
+    map.once('moveend', () => camera.easeTo({ zoom: 7, duration: 100, essential: true }));
+    let staleFrames = 0;
+    camera.flyTo({ zoom: 10, duration: 100, essential: true, easing(k) { staleFrames++; return k; } });
+    await new Promise(resolve => map.once('zoomend', resolve));
+    assert.equal(staleFrames, 0);
+    assert.equal(map.getZoom(), 7);
+    assert.equal(events.filter(type => type === 'zoomend').length, 2);
+    assert.equal(camera.isEasing(), false);
+  } finally { map.destroy(); }
+});
+
 test('stopping from a start handler never ends a partially dispatched frame', { timeout: 3000 }, async t => {
   let clock = 0;
   t.mock.method(Date, 'now', () => clock += 20);

@@ -1,4 +1,4 @@
-import { root, own, positiveInteger } from './util.mjs';
+import { vectorError, root, own, positiveInteger } from './util.mjs';
 
 var textDecoder = root.TextDecoder ? new root.TextDecoder('utf-8') : null;
 function decodeText(bytes) {
@@ -15,49 +15,56 @@ function Reader(bytes) {
 }
 
 Reader.prototype.varint = function () {
-  // Most MVT varints (tags, deltas, command headers) fit in one byte.
-  if (this.pos < this.end && this.bytes[this.pos] < 128) return this.bytes[this.pos++];
+  // Most tags fit in one byte and common tile coordinates fit in two.
+  var at = this.pos, bytes = this.bytes;
+  if (at < this.end && bytes[at] < 128) return bytes[this.pos++];
+  if (at + 1 < this.end && bytes[at + 1] < 128) {
+    this.pos += 2;
+    return (bytes[at] & 127) | (bytes[at + 1] << 7);
+  }
   var value = 0;
   var multiplier = 1;
   var byte;
   for (var i = 0; i < 10; i++) {
-    if (this.pos >= this.end) throw new Error('microMap.vector: truncated varint');
+    if (this.pos >= this.end) throw vectorError('truncated varint');
     byte = this.bytes[this.pos++];
     value += (byte & 127) * multiplier;
     if (value > 9007199254740991) {
-      throw new Error('microMap.vector: integer exceeds the safe JavaScript range');
+      throw vectorError('integer exceeds the safe JavaScript range');
     }
     if (!(byte & 128)) return value;
     multiplier *= 128;
   }
-  throw new Error('microMap.vector: invalid varint');
+  throw vectorError('invalid varint');
 };
 
-// MVT permits 64-bit feature IDs and property values. Keep ordinary
-// protobuf fields as Numbers, but preserve large values as BigInts rather
-// than silently rounding them. BigInt has been available in the browsers
-// that expose the fetch/Canvas APIs this add-on needs; older runtimes still
-// decode values in the safe Number range through varint().
+// Seven protobuf bytes carry only 49 bits. Decode common IDs and values
+// exactly as Numbers. Only the eighth byte can require a BigInt accumulator.
 Reader.prototype.varint64 = function () {
   if (typeof BigInt !== 'function') return this.varint();
-  var value = BigInt(0);
-  var shift = BigInt(0);
-  var byte;
-  for (var i = 0; i < 10; i++) {
-    if (this.pos >= this.end) throw new Error('microMap.vector: truncated varint');
-    byte = this.bytes[this.pos++];
-    value |= BigInt(byte & 127) << shift;
-    if (!(byte & 128)) return value;
-    shift += BigInt(7);
+  var value = 0, factor = 1;
+  for (var i = 0; i < 7; i++) {
+    if (this.pos >= this.end) throw vectorError('truncated varint');
+    var byte = this.bytes[this.pos++];
+    value += (byte & 127) * factor;
+    if (byte < 128) return value;
+    factor *= 128;
   }
-  throw new Error('microMap.vector: invalid varint');
+  var wide = BigInt(value);
+  for (; i < 10; i++) {
+    if (this.pos >= this.end) throw vectorError('truncated varint');
+    byte = this.bytes[this.pos++];
+    wide |= BigInt(byte & 127) << BigInt(7 * i);
+    if (byte < 128) return wide;
+  }
+  throw vectorError('invalid varint');
 };
 
 // Reads a length-delimited header and returns the field's end offset.
 Reader.prototype.lengthEnd = function () {
   var length = this.varint();
   if (!isFinite(length) || length < 0 || length > this.end - this.pos) {
-    throw new Error('microMap.vector: invalid protobuf length');
+    throw vectorError('invalid protobuf length');
   }
   return this.pos + length;
 };
@@ -70,7 +77,7 @@ Reader.prototype.bytesValue = function () {
 };
 
 Reader.prototype.fixed = function (length) {
-  if (this.pos + length > this.end) throw new Error('microMap.vector: truncated fixed field');
+  if (this.pos + length > this.end) throw vectorError('truncated fixed field');
   var value = this.bytes.subarray(this.pos, this.pos + length);
   this.pos += length;
   return value;
@@ -81,7 +88,7 @@ Reader.prototype.skip = function (wire) {
   else if (wire === 1) this.fixed(8);
   else if (wire === 2) this.bytesValue();
   else if (wire === 5) this.fixed(4);
-  else throw new Error('microMap.vector: unsupported protobuf wire type ' + wire);
+  else throw vectorError('unsupported protobuf wire type ' + wire);
 };
 
 // Packed varints are read through the tile's single reader with a narrowed
@@ -93,10 +100,10 @@ function readPacked(reader, target, base, limit, bounds) {
   var outer = reader.end;
   reader.end = end;
   while (reader.pos < end) {
-    if (target.length - base >= limit) throw new Error('microMap.vector: packed field is too large');
+    if (target.length - base >= limit) throw vectorError('packed field is too large');
     var value = reader.varint();
     if (bounds && value >= bounds[(target.length - base) % 2]) {
-      throw new Error('microMap.vector: feature tag index is out of bounds');
+      throw vectorError('feature tag index is out of bounds');
     }
     target.push(value);
   }
@@ -121,6 +128,7 @@ Growable.prototype.push = function (value) {
 };
 
 function zigZag(value) {
+  if (value <= 0xffffffff) return (value >>> 1) ^ -(value & 1);
   return value % 2 ? -(value + 1) / 2 : value / 2;
 }
 
@@ -163,23 +171,23 @@ function decodeValue(bytes) {
   return value;
 }
 
-var commandScratch = [];
-
-function decodeGeometry(commands, type, store) {
+function decodeGeometry(type, store) {
+  var commands = store.commands.array;
+  var length = store.commands.length;
   var x = 0;
   var y = 0;
   var index = 0;
   var open = false;
   var coords = store.coords;
-  while (index < commands.length) {
+  while (index < length) {
     var command = commands[index++];
     var id = command % 8;
     var count = Math.floor(command / 8);
-    if (!count) throw new Error('microMap.vector: geometry command has no count');
+    if (!count) throw vectorError('geometry command has no count');
     if (id === 1 || id === 2) {
-      if (id === 2 && (!open || type === 1)) throw new Error('microMap.vector: LineTo before MoveTo');
-      if (index + 2 * count > commands.length) {
-        throw new Error('microMap.vector: truncated ' + (id === 1 ? 'MoveTo' : 'LineTo') + ' command');
+      if (id === 2 && (!open || type === 1)) throw vectorError('LineTo before MoveTo');
+      if (index + 2 * count > length) {
+        throw vectorError('truncated ' + (id === 1 ? 'MoveTo' : 'LineTo') + ' command');
       }
       for (var i = 0; i < count; i++) {
         x += zigZag(commands[index++]);
@@ -191,9 +199,9 @@ function decodeGeometry(commands, type, store) {
       }
       open = true;
     } else if (id === 7) {
-      if (!open || type !== 3) throw new Error('microMap.vector: unexpected ClosePath command');
+      if (!open || type !== 3) throw vectorError('unexpected ClosePath command');
     } else {
-      throw new Error('microMap.vector: unsupported geometry command ' + id);
+      throw vectorError('unsupported geometry command ' + id);
     }
   }
 }
@@ -284,24 +292,23 @@ function decodeFeature(reader, end, layer, store, limits) {
   var id = null;
   var type = 0;
   var tagStart = store.tags.length;
-  var bounds = [layer.keys.length, layer.values.length];
-  var commands = commandScratch;
+  var commands = store.commands;
   commands.length = 0;
   var outer = reader.end;
   reader.end = end;
   while (reader.pos < end) {
     var tag = reader.varint();
     if (tag === 1 * 8 + 0) id = safeInteger(reader.varint64());
-    else if (tag === 2 * 8 + 2) readPacked(reader, store.tags, tagStart, limits.maxTags, bounds);
+    else if (tag === 2 * 8 + 2) readPacked(reader, store.tags, tagStart, limits.maxTags, store.bounds);
     else if (tag === 3 * 8 + 0) type = reader.varint();
     else if (tag === 4 * 8 + 2) readPacked(reader, commands, 0, limits.maxCommands);
     else reader.skip(tag % 8);
   }
   reader.end = outer;
-  if (type < 1 || type > 3) throw new Error('microMap.vector: unsupported feature geometry type');
-  if ((store.tags.length - tagStart) % 2) throw new Error('microMap.vector: feature tags are not pairs');
+  if (type < 1 || type > 3) throw vectorError('unsupported feature geometry type');
+  if ((store.tags.length - tagStart) % 2) throw vectorError('feature tags are not pairs');
   var partStart = store.parts.length;
-  decodeGeometry(commands, type, store);
+  decodeGeometry(type, store);
   return new VectorFeature(layer, id, type, tagStart, store.tags.length, partStart, store.parts.length);
 }
 
@@ -318,7 +325,7 @@ function decodeLayer(reader, end, limits) {
     var tag = reader.varint();
     if (tag === 1 * 8 + 2) name = decodeText(reader.bytesValue());
     else if (tag === 2 * 8 + 2) {
-      if (ranges.length / 2 >= limits.maxFeatures) throw new Error('microMap.vector: tile has too many features');
+      if (ranges.length / 2 >= limits.maxFeatures) throw vectorError('tile has too many features');
       var featureEnd = reader.lengthEnd();
       // Features may precede keys/values in the message: decode them after.
       ranges.push(reader.pos, featureEnd);
@@ -329,13 +336,16 @@ function decodeLayer(reader, end, limits) {
     else if (tag === 15 * 8 + 0) version = reader.varint();
     else reader.skip(tag % 8);
   }
-  if (!name) throw new Error('microMap.vector: MVT layer has no name');
-  if (version !== 2) throw new Error('microMap.vector: only MVT version 2 is supported');
-  if (!isFinite(extent) || extent < 1) throw new Error('microMap.vector: invalid MVT layer extent');
+  if (!name) throw vectorError('MVT layer has no name');
+  if (version !== 2) throw vectorError('only MVT version 2 is supported');
+  if (!isFinite(extent) || extent < 1) throw vectorError('invalid MVT layer extent');
   var layer = newLayer(name, extent, version, keys, values);
-  var store = { tags: new Growable(Uint32Array), parts: new Growable(Uint32Array), coords: new Growable(Int32Array) };
+  // Reuse the backing buffer across features, including split command
+  // fields. Float64 keeps out-of-range commands intact for validation.
+  var store = { bounds: [keys.length, values.length], commands: new Growable(Float64Array),
+    tags: new Growable(Uint32Array), parts: new Growable(Uint32Array), coords: new Growable(Int32Array) };
   for (var i = 0; i < ranges.length; i += 2) {
-    if (limits.featureCount++ >= limits.maxFeatures) throw new Error('microMap.vector: tile has too many features');
+    if (limits.featureCount++ >= limits.maxFeatures) throw vectorError('tile has too many features');
     reader.pos = ranges[i];
     layer.features.push(decodeFeature(reader, ranges[i + 1], layer, store, limits));
   }
@@ -377,13 +387,13 @@ function limitsFor(options) {
 function decodeMVT(input, options) {
   var bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
   var limits = limitsFor(options);
-  if (bytes.length > limits.maxBytes) throw new Error('microMap.vector: tile exceeds maxTileBytes');
+  if (bytes.length > limits.maxBytes) throw vectorError('tile exceeds maxTileBytes');
   var reader = new Reader(bytes);
   var layers = [];
   while (reader.pos < reader.end) {
     var tag = reader.varint();
     if (tag === 3 * 8 + 2) {
-      if (layers.length >= limits.maxLayers) throw new Error('microMap.vector: tile has too many layers');
+      if (layers.length >= limits.maxLayers) throw vectorError('tile has too many layers');
       layers.push(decodeLayer(reader, reader.lengthEnd(), limits));
     } else reader.skip(tag % 8);
   }
@@ -394,43 +404,43 @@ function decodeMVT(input, options) {
 // shape. Keep conversion to the renderer's typed arrays here so style,
 // query and worker paths continue to consume one internal representation.
 function normalizeDecodedTile(value, options) {
-  if (!value || !Array.isArray(value.layers)) throw new Error('microMap.vector: custom decoder must return { layers }');
+  if (!value || !Array.isArray(value.layers)) throw vectorError('custom decoder must return { layers }');
   var limits = limitsFor(options);
-  if (value.layers.length > limits.maxLayers) throw new Error('microMap.vector: tile has too many layers');
+  if (value.layers.length > limits.maxLayers) throw vectorError('tile has too many layers');
   var layers = [];
   for (var l = 0; l < value.layers.length; l++) {
     var source = value.layers[l];
-    if (!source || typeof source.name !== 'string' || !source.name || !Array.isArray(source.features)) throw new Error('microMap.vector: custom decoder returned an invalid layer');
+    if (!source || typeof source.name !== 'string' || !source.name || !Array.isArray(source.features)) throw vectorError('custom decoder returned an invalid layer');
     var extent = +source.extent;
-    if (!Number.isSafeInteger(extent) || extent < 1 || extent > 2147483647) throw new Error('microMap.vector: custom decoder returned an invalid extent');
-    if (limits.featureCount + source.features.length > limits.maxFeatures) throw new Error('microMap.vector: tile has too many features');
+    if (!Number.isSafeInteger(extent) || extent < 1 || extent > 2147483647) throw vectorError('custom decoder returned an invalid extent');
+    if (limits.featureCount + source.features.length > limits.maxFeatures) throw vectorError('tile has too many features');
     limits.featureCount += source.features.length;
     var layer = newLayer(source.name, extent, 2, [], []);
     var store = { parts: new Growable(Uint32Array), coords: new Growable(Int32Array) };
     var tagCount = 0;
     for (var f = 0; f < source.features.length; f++) {
       var item = source.features[f];
-      if (!item || (item.type !== 1 && item.type !== 2 && item.type !== 3) || !Array.isArray(item.parts) || !item.parts.length) throw new Error('microMap.vector: custom decoder returned invalid feature geometry');
-      if (item.id != null && typeof item.id !== 'string' && typeof item.id !== 'bigint' && (!Number.isSafeInteger(item.id) && !isFinite(item.id))) throw new Error('microMap.vector: custom decoder returned an invalid feature ID');
+      if (!item || (item.type !== 1 && item.type !== 2 && item.type !== 3) || !Array.isArray(item.parts) || !item.parts.length) throw vectorError('custom decoder returned invalid feature geometry');
+      if (item.id != null && typeof item.id !== 'string' && typeof item.id !== 'bigint' && (!Number.isSafeInteger(item.id) && !isFinite(item.id))) throw vectorError('custom decoder returned an invalid feature ID');
       var props = item.properties == null ? {} : item.properties;
-      if (typeof props !== 'object' || Array.isArray(props)) throw new Error('microMap.vector: custom decoder returned invalid properties');
+      if (typeof props !== 'object' || Array.isArray(props)) throw vectorError('custom decoder returned invalid properties');
       for (var key in props) if (own(props, key) && props[key] != null) {
         var propValue = props[key];
-        if (typeof propValue !== 'string' && typeof propValue !== 'boolean' && typeof propValue !== 'number') throw new Error('microMap.vector: custom decoder property values must be scalar');
-        if (typeof propValue === 'number' && !isFinite(propValue)) throw new Error('microMap.vector: custom decoder returned a non-finite property');
-        if ((tagCount += 2) > limits.maxTags) throw new Error('microMap.vector: tile has too many tags');
+        if (typeof propValue !== 'string' && typeof propValue !== 'boolean' && typeof propValue !== 'number') throw vectorError('custom decoder property values must be scalar');
+        if (typeof propValue === 'number' && !isFinite(propValue)) throw vectorError('custom decoder returned a non-finite property');
+        if ((tagCount += 2) > limits.maxTags) throw vectorError('tile has too many tags');
       }
       var partStart = store.parts.length;
       for (var p = 0; p < item.parts.length; p++) {
         var positions = item.parts[p];
         var minimum = item.type === 1 ? 1 : item.type === 2 ? 2 : 3;
-        if (!Array.isArray(positions) || positions.length < minimum) throw new Error('microMap.vector: custom decoder returned an invalid geometry part');
+        if (!Array.isArray(positions) || positions.length < minimum) throw vectorError('custom decoder returned an invalid geometry part');
         store.parts.push(store.coords.length / 2);
         for (var q = 0; q < positions.length; q++) {
           var point = positions[q];
-          if (!Array.isArray(point) || point.length < 2 || !Number.isSafeInteger(point[0]) || !Number.isSafeInteger(point[1]) || point[0] < -2147483648 || point[0] > 2147483647 || point[1] < -2147483648 || point[1] > 2147483647) throw new Error('microMap.vector: custom decoder returned an invalid coordinate');
+          if (!Array.isArray(point) || point.length < 2 || !Number.isSafeInteger(point[0]) || !Number.isSafeInteger(point[1]) || point[0] < -2147483648 || point[0] > 2147483647 || point[1] < -2147483648 || point[1] > 2147483647) throw vectorError('custom decoder returned an invalid coordinate');
           store.coords.push(point[0]); store.coords.push(point[1]);
-          if (store.coords.length / 2 > limits.maxCommands) throw new Error('microMap.vector: tile has too many coordinates');
+          if (store.coords.length / 2 > limits.maxCommands) throw vectorError('tile has too many coordinates');
         }
       }
       var feature = new VectorFeature(layer, item.id == null ? null : item.id, item.type, 0, 0, partStart, store.parts.length);

@@ -380,6 +380,41 @@ test('preserves MVT 64-bit IDs and values without silently rounding them', () =>
   assert.equal(feature.properties.negative, -2);
 });
 
+test('exact feature IDs and numeric types at both sides of the short varint path', () => {
+  for (const n of [0n, 127n, 128n, 2n ** 32n - 1n, 2n ** 49n - 1n, 2n ** 49n,
+    2n ** 53n - 1n, 2n ** 53n, 2n ** 63n - 1n, 2n ** 64n - 1n]) {
+    const data = concat([field(1, 0, varint64(n)), packedField(2, [0, 0, 1, 1, 2, 2]),
+      field(3, 0, varint(1)), packedField(4, [9, 0, 0])]);
+    const values = [4, 5, 6].map(tag => field(tag, 0, varint64(n)));
+    const tile = bytesField(3, pointLayer('limits', data, ['signed', 'unsigned', 'zigzag'], values));
+    const expected = v => Number.isSafeInteger(Number(v)) ? Number(v) : v;
+    for (const vector of [microMapVector, require('../lib/microMap.vector.min.js')]) {
+      const feature = vector.decodeMVT(tile).layers[0].features[0];
+      assert.equal(feature.id, expected(n));
+      assert.equal(feature.properties.unsigned, expected(n));
+      assert.equal(feature.properties.signed, expected(BigInt.asIntN(64, n)));
+      assert.equal(feature.properties.zigzag, expected((n >> 1n) ^ -(n & 1n)));
+    }
+  }
+});
+
+test('packed geometry respects varint boundaries and resets the buffer for each feature', () => {
+  const many = identifiedFeature(1, 1, [130 * 8 + 1, ...Array(260).fill(2)]);
+  const point = field(3, 0, varint(1));
+  const split = concat([point, packedField(4, [9, 16383]), packedField(4, [16384])]);
+  // The byte after the unterminated varint belongs to a different field.
+  const truncated = concat([bytesField(4, Uint8Array.of(9, 0, 128)), point]);
+  const tile = last => bytesField(3, featureLayer('points', [many, last]));
+  for (const vector of [microMapVector, require('../lib/microMap.vector.min.js')]) {
+    const [layer] = vector.decodeMVT(tile(split)).layers;
+    assert.equal(layer.coords.length, 262);
+    assert.deepEqual(Array.from(layer.coords.slice(-4)), [130, 130, -8192, 8192]);
+    assert.throws(() => vector.decodeMVT(tile(truncated)), /truncated varint/);
+    assert.throws(() => vector.decodeMVT(tile(identifiedFeature(2, 1, [9, 0]))), /truncated MoveTo/);
+    assert.throws(() => vector.decodeMVT(tile(identifiedFeature(2, 1, [2 ** 32 + 9, 0, 0]))), /truncated MoveTo/);
+  }
+});
+
 test('enforces aggregate limits across repeated packed MVT fields', () => {
   const repeatedTags = concat([
     packedField(2, [0]),
@@ -1436,7 +1471,7 @@ test('optional vector distribution has its own package entry and size budget', (
   const minified = fs.readFileSync(path.join(projectRoot, 'lib/microMap.vector.min.js'));
   assert.ok(zlib.gzipSync(minified, { level: 9 }).length < 65536);
   const packageJson = JSON.parse(fs.readFileSync(path.join(projectRoot, 'package.json'), 'utf8'));
-  assert.deepEqual(packageJson.exports['./vector'], { types: './types/vector.d.ts', default: './lib/microMap.vector.js' });
+  assert.equal(packageJson.exports['./vector'], './lib/microMap.vector.js');
   assert.ok(packageJson.files.includes('lib'));
 });
 

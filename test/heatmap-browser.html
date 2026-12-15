@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Standalone heatmap pixel checks</title>
+<style>
+  body { margin: 20px; font: 15px system-ui, sans-serif; color: #233948; }
+  #map { width: 320px; height: 240px; background: #eaf0f3; }
+  pre { line-height: 1.6; white-space: pre-wrap; }
+</style>
+<h1>Standalone heatmap pixel checks</h1>
+<div id="map"></div>
+<pre id="result" role="status">RUNNING</pre>
+<script>
+  const suffix = new URLSearchParams(location.search).has('min') ? '.min.js' : '.js';
+  for (const name of ['microMap', 'microMap.heatmap']) {
+    document.write('<script src="../lib/' + name + suffix + '"><' + '/script>');
+  }
+</script>
+<script type="module">
+  const result = document.querySelector('#result');
+  const checks = [];
+  function check(condition, name) {
+    checks.push((condition ? 'PASS ' : 'FAIL ') + name);
+  }
+  const drawn = () => new Promise(requestAnimationFrame);
+  try {
+    const map = microMap('#map', { tiles: false, center: [0, 0], zoom: 7 });
+    const heat = microMapHeatmap(map, {
+      cellSize: 4, radius: 12, resolution: 1, intensity: 1, opacity: .75,
+      palette: ['#ff0000', '#0000ff']
+    });
+    await drawn();
+    const canvas = heat.getCanvas();
+    const context = canvas.getContext('2d');
+    const point = (x, y, time, weight = 1) => ({ coordinates: map.unproject([x, y]), time, weight });
+    const image = () => context.getImageData(0, 0, canvas.width, canvas.height).data;
+    const pixel = (x, y) => context.getImageData(x, y, 1, 1).data;
+    const alpha = (x, y) => pixel(x, y)[3];
+
+    // Columns on opposite edges can share a numeric key if the row stride
+    // omits the off-screen margins. Exercise both ends of adjacent rows.
+    heat.setData([point(-2, 54), point(318, 50), point(322, 106), point(2, 110),
+      point(130, -2), point(230, 242)]);
+    await drawn();
+    check([[0, 54], [319, 50], [319, 106], [0, 110], [130, 0], [230, 239]]
+      .every(([x, y]) => alpha(x, y) > 125), 'All four clipped edges retain independent cells');
+    check(!alpha(160, 120), 'No density between isolated edge points');
+
+    heat.setData([point(42, 62, 1), point(90, 62, 2), point(138, 62, 3), point(186, 62)]);
+    heat.setTimeRange([1, 2]);
+    await drawn();
+    const [red, green, blue, opacity] = pixel(42, 62);
+    check(red < 30 && green === 0 && blue > 225 && opacity > 165 && opacity <= 192,
+      'Palette channels and opacity survive colour conversion');
+    check(alpha(90, 62) > 165 && !alpha(138, 62) && !alpha(186, 62),
+      'Time bounds are inclusive and undated points stay hidden');
+    check(alpha(48, 62) > 50 && alpha(48, 62) < 110 && !alpha(54, 62) && !alpha(0, 54),
+      'Kernel tapers off at its radius and old edge pixels clear');
+
+    map.setCenter(map.unproject([80, 40]));
+    await drawn();
+    check(!alpha(42, 62) && !alpha(90, 62) && alpha(122, 142) > 165 && alpha(170, 142) > 165,
+      'Panning a sparse field clears the previous rectangle');
+    heat.setTimeRange([10, 11]);
+    await drawn();
+    check(!image().some(Boolean), 'An empty time window clears the whole canvas');
+    heat.setTimeRange(null).setData([point(-40, 30), point(350, 10)]);
+    await drawn();
+    check(!image().some(Boolean), 'Fully off-screen points leave no pixels');
+
+    // Four observations in the same cell must paint exactly like their sum.
+    const dense = [];
+    for (let y = 2; y < 240; y += 8) {
+      for (let x = 2; x < 320; x += 8) dense.push(point(x, y, 1, .125));
+    }
+    heat.setPaint({ resolution: .5, radius: 8 }).setData(dense.flatMap(p => [p, p, p, p]));
+    await drawn();
+    const actual = image();
+    check(canvas.width === 160 && canvas.height === 120 && alpha(80, 60) > 0,
+      'A dense field renders after changing resolution and radius');
+    heat.setData(dense.map(p => ({ ...p, weight: .5 })));
+    await drawn();
+    const expected = image();
+    check(actual.length === expected.length && actual.every((value, i) => value === expected[i]),
+      'All dense-field pixels match the pre-aggregated data');
+  } catch (error) {
+    checks.push('FAIL ' + (error.stack || error.message));
+  }
+  result.textContent = checks.join('\n');
+  document.title = (checks.some(line => line.startsWith('FAIL')) ? 'FAIL' : 'PASS') + ' standalone heatmap';
+</script>
+</html>

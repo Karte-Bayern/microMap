@@ -45,6 +45,7 @@ export function geoJSONSource(settings, maxFeatures, maxCoordinates, notify) {
         await Promise.resolve();
         if (task !== ticket) return false;
         const response = await fetchData(url, task);
+        if (task !== ticket) return false;
         if (!response || response.ok === false) throw styleError('GeoJSON request failed' + (response && response.status ? ' (' + response.status + ')' : ''));
         data = await (pool && response.text ? response.text() : response.json());
       } else data = snapshot(data);

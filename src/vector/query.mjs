@@ -1,5 +1,5 @@
 import { compileCondition, GEOMETRY_TYPES } from './expressions.mjs';
-import { clamp, finite, own } from './util.mjs';
+import { vectorError, clamp, finite, own } from './util.mjs';
 import { instructionPainted, pointSegmentDistanceSquared } from './geometry.mjs';
 import { cloneStyleValue, passesFilter, callbackInstructions, rasterLayer } from './style.mjs';
 import { clusterFeature, lonLatOfWorld } from './clustering.mjs';
@@ -15,12 +15,12 @@ function createQueries({ map, screenPoint, mapMetrics, stateKey, featureStates, 
   function queryOptions(value) {
     value = value || {};
     if (!value || typeof value !== 'object' || Array.isArray(value)) {
-      throw new Error('microMap.vector: query options must be an object');
+      throw vectorError('query options must be an object');
     }
     var layers = null;
     if (value.layers != null) {
       if (!Array.isArray(value.layers) || !value.layers.every(function (id) { return typeof id === 'string'; })) {
-        throw new Error('microMap.vector: query layers must be an array of style-layer ids');
+        throw vectorError('query layers must be an array of style-layer ids');
       }
       layers = Object.create(null);
       for (var i = 0; i < value.layers.length; i++) layers[value.layers[i]] = true;
@@ -30,7 +30,7 @@ function createQueries({ map, screenPoint, mapMetrics, stateKey, featureStates, 
       try {
         filter = { filter: compileCondition(value.filter, 0, Object.create(null)) };
       } catch (error) {
-        throw new Error('microMap.vector: query filter: ' + error.message.replace('microMap.vector: ', ''));
+        throw vectorError('query filter: ' + error.message.replace('microMap.vector: ', ''));
       }
     }
     return { layers: layers, radius: clamp(finite(value.radius, 3), 0, 32), filter: filter };
@@ -83,14 +83,13 @@ function createQueries({ map, screenPoint, mapMetrics, stateKey, featureStates, 
     return winding !== 0;
   }
 
-  function featureHit(feature, instruction, raw, radius, origin, scale, metrics) {
+  function featureHit(feature, instruction, raw, screen, radius, origin, scale, metrics) {
     if (!instructionPainted(instruction)) return false;
     var type = instruction.type;
     if (type === 'fill') return containsPolygon(feature, raw[0], raw[1], origin, scale);
     if (type === 'fill-extrusion') {
       if (metrics.camera) {
         // Walk the view ray from the roof down to the base.
-        var screen = screenPoint(raw[0], raw[1], metrics);
         var perMeter = 1 / Math.max(1e-9, metrics.metersPerPixel);
         for (var step = 0; step <= 8; step++) {
           var lift = (instruction.base + (instruction.height - instruction.base) * (1 - step / 8)) * perMeter;
@@ -111,15 +110,26 @@ function createQueries({ map, screenPoint, mapMetrics, stateKey, featureStates, 
     if ((type !== 'line' && type !== 'circle') || !(limit > 0)) return false;
     var layer = feature._layer;
     var coords = layer.coords;
-    var screen = screenPoint(raw[0], raw[1], metrics);
     for (var p = feature._partStart; p < feature._partEnd; p++) {
+      var previousX, previousY;
       for (var i = layer.parts[p]; i < layer.parts[p + 1]; i++) {
-        var point = screenPoint(origin[0] + coords[2 * i] * scale, origin[1] + coords[2 * i + 1] * scale, metrics);
+        var x = origin[0] + coords[2 * i] * scale;
+        var y = origin[1] + coords[2 * i + 1] * scale;
+        // Rotation preserves distances on the flat plane. Only a tilted
+        // view needs a screen projection for every vertex.
+        if (metrics.pitch) {
+          var point = screenPoint(x, y, metrics);
+          x = point[0];
+          y = point[1];
+        }
         if (type === 'circle') {
-          if ((screen[0] - point[0]) * (screen[0] - point[0]) + (screen[1] - point[1]) * (screen[1] - point[1]) <= limit * limit) return true;
-        } else if (i > layer.parts[p]) {
-          var previous = screenPoint(origin[0] + coords[2 * i - 2] * scale, origin[1] + coords[2 * i - 1] * scale, metrics);
-          if (pointSegmentDistanceSquared(screen[0], screen[1], previous[0], previous[1], point[0], point[1]) <= limit * limit) return true;
+          var dx = screen[0] - x;
+          var dy = screen[1] - y;
+          if (dx * dx + dy * dy <= limit * limit) return true;
+        } else {
+          if (i > layer.parts[p] && pointSegmentDistanceSquared(screen[0], screen[1], previousX, previousY, x, y) <= limit * limit) return true;
+          previousX = x;
+          previousY = y;
         }
       }
     }
@@ -350,7 +360,8 @@ function createQueries({ map, screenPoint, mapMetrics, stateKey, featureStates, 
       var point = queryPoint(geometry);
       if (!point) return [];
       var raw = rawQueryPoint(point, metrics);
-      hits = function (feature, instruction, origin, scale) { return featureHit(feature, instruction, raw, query.radius, origin, scale, metrics); };
+      var screen = metrics.pitch ? screenPoint(raw[0], raw[1], metrics) : raw;
+      hits = function (feature, instruction, origin, scale) { return featureHit(feature, instruction, raw, screen, query.radius, origin, scale, metrics); };
       box = { x0: point[0], y0: point[1], x1: point[0], y1: point[1] };
     }
     function partHit(part) {
@@ -430,12 +441,16 @@ function createQueries({ map, screenPoint, mapMetrics, stateKey, featureStates, 
             var name = group.layer.name;
             var instruction = groupInstruction(group, layer, zoomOf(layer, metrics));
             scale = origin[2] / group.layer.extent;
+            // A point pick misses most circles. Test distance before
+            // evaluating the query filter, but filter complex shapes first.
+            var pickCircle = point && layer.type === 'circle';
             for (f = group.features.length - 1; f >= 0; f--) {
               var hit = group.features[f];
+              if (pickCircle && !hits(hit, instruction, origin, scale)) continue;
               // Tile copies of one GeoJSON feature share its properties.
               if (layer.geojson && seen.has(hit._properties)) continue;
               if (!accepted(hit)) continue;
-              if (hits(hit, instruction, origin, scale)) {
+              if (pickCircle || hits(hit, instruction, origin, scale)) {
                 if (layer.geojson) seen.add(hit._properties);
                 results.push(queryResult(hit, name, layer, instruction, origin, scale, metrics));
               }

@@ -5,6 +5,29 @@ const path = require('node:path');
 
 const root = path.resolve(__dirname, '..');
 
+test('all 71 pre-0.4 entry points keep their script paths and loading modes', () => {
+  const entries = require('../package.json').exports;
+  const addons = ['vector', 'geojson', 'field', 'inspect', 'formats', 'sources', 'measure',
+    'export', 'pmtiles', 'mmt', 'mlt', 'heatmap', 'graticule', 'scenario', 'network', 'camera',
+    'compose', 'raster', 'webgl', 'maplibre', 'ui'];
+  // Some browser loaders use the path from package.json as a URL.
+  function verify(key, target, conditional) {
+    assert.equal(conditional ? entries[key].default : entries[key], target, key);
+  }
+  verify('.', './lib/microMap.js', true);
+  for (const name of ['', ...addons]) {
+    const stem = 'microMap' + (name ? '.' + name : '');
+    const typed = name === 'formats' || name === 'sources';
+    if (name) verify('./' + name, './lib/' + stem + '.js', typed || name === 'maplibre');
+    for (const suffix of ['.js', '.min.js']) verify('./' + stem + suffix, './lib/' + stem + suffix, typed);
+  }
+  verify('./styles/karte-bayern-blue', './styles/karte-bayern-blue.js');
+  for (const path of ['./package.json', './dist/micromap.mjs', './dist/micromap.min.js']) verify(path, path);
+  assert.equal(entries['./bundle'].import, './dist/micromap.mjs');
+  assert.equal(entries['./bundle'].require, './dist/micromap.cjs');
+  assert.equal(entries['./bundle'].default, './dist/micromap.min.js');
+});
+
 test('package exports and browser script references resolve after relocation', () => {
   const packageJson = require('../package.json');
   // Targets are paths or condition objects ({ types, import, default }).

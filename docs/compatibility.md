@@ -13,6 +13,46 @@ match the output of `test/compatibility-browser.html`, which imports the built
 and records each outcome in `browser-results/report.json`. The other test
 files are relative to `test/`.
 
+## Upgrading microMap
+
+Version 0.6.1 keeps all 71 package entry points present in the last
+0.3.0 checkout (`18e10c4`), including the 65 in the `v0.3.0` tag. The short
+module imports, classic scripts, minified files and bundle still resolve to
+the same JavaScript paths. Script paths that used to be strings are strings
+again. Code inspecting the conditional export for `/bundle` should select
+`import` or `require` for JavaScript. Its `types` condition now distinguishes
+the two module formats. The package check installs the tarball offline and
+compiles both forms against its contents.
+
+For TypeScript, prefer explicit option types. Under NodeNext with native
+ES modules, the default import's `engine.MapOptions` again describes the
+MapLibre constructor as it did in 0.3.0. If you used that name for the core
+in 0.6.0, use `microMap.MapOptions` or `engine.CoreOptions` instead.
+
+```ts
+import engine, { Map, type MapOptions, type microMap } from '@karte.bayern/micromap/bundle';
+
+const raster: microMap.MapOptions = { tiles: false };
+const style: MapOptions = { container: 'style' };
+const base = engine('base', raster);
+const map = new Map(style);
+```
+
+Keep the worker and renderer on the same release for best performance.
+An older cached worker can still decode vector tiles. The client prepares
+GeoJSON locally if the worker lacks the requested capability.
+
+Applications that relied on earlier behaviour should check these cases.
+
+- A supported hillshade layer appears in layer order and its DEM tiles
+  participate in readiness. An image stub must complete or report an error.
+- Symbol queries use the labels and icons actually placed on the last
+  frame. Labels hidden by collisions no longer count as hits.
+- Movement events track the camera axes that changed. An unchanged view
+  can finish without a move event. `isSourceLoaded(id)` checks that source.
+- The standalone vector script has had a 64 KiB gzip limit since hillshade
+  was added after the 0.3.0 tag. The tag itself used a 56 KiB limit.
+
 ## Tested application behaviour
 
 | Area | Behaviour covered | Browser check |

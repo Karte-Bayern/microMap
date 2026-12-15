@@ -53,6 +53,7 @@ declare namespace vector {
     transfer: ArrayBuffer[];
   };
   type GeoJSONJob = ({ data: maplibre.GeoJSON; text?: false } | { data: string; text: true }) & {
+    promoteId?: string;
     maxFeatures?: number;
     maxCoordinates?: number;
     cluster?: false | Pick<maplibre.SourceSpecification, 'clusterRadius' | 'clusterMinPoints' | 'clusterMaxZoom' | 'clusterProperties'>;

@@ -52,7 +52,9 @@ try {
     return `assert.ok(require(${JSON.stringify(name)}), ${JSON.stringify(name)});`;
   }).join('\n');
   const bundleName = pkg.name + '/bundle';
-  const bundleCheck = `const bundle = require(${JSON.stringify(bundleName)});\nif (typeof bundle.Map !== 'function' || typeof bundle.getVersion !== 'function') throw new Error('CommonJS bundle exports');`;
+  const bundleCheck = `const bundle = require(${JSON.stringify(bundleName)});
+if (typeof bundle !== 'function' || typeof bundle.Map !== 'function' || typeof bundle.getVersion !== 'function' ||
+    bundle.default !== bundle || Object.keys(bundle).includes('default')) throw new Error('CommonJS bundle exports');`;
   execFileSync(process.execPath, ['-e', `const assert = require('node:assert/strict');\n${assertions}`], {
     cwd: temporary, stdio: 'pipe'
   });
@@ -90,8 +92,17 @@ new Marker().setLngLat(map.getCenter()).addTo(map);
 vector(base, { tiles: false, style: basicStyle() });
 const count: number = decodeMVT(new Uint8Array(0)).layers.length;
 evaluateExpression(['zoom'], { zoom: count });`);
+  // Verify declarations for the legacy file imports (including .min.js)
+  // against the same installed package as the short module subpaths.
+  const modules = Object.keys(pkg.exports).filter(key => key !== './package.json' && key !== './dist/micromap.min.js');
+  const specifier = key => JSON.stringify(pkg.name + key.slice(1));
+  await writeFile(join(temporary, 'legacy.mts'), modules.map((key, i) =>
+    'import * as module' + i + ' from ' + specifier(key) + ';').join('\n'));
+  await writeFile(join(temporary, 'legacy.cts'), modules
+    .filter(key => key !== './vector-tools' && !key.endsWith('.mjs'))
+    .map((key, i) => 'import module' + i + ' = require(' + specifier(key) + ');').join('\n'));
   const config = JSON.parse(await readFile(join(root, 'types/tsconfig.json'), 'utf8'));
-  config.files = ['modules.cts', 'imports.mts'];
+  config.files = ['modules.cts', 'imports.mts', 'legacy.mts', 'legacy.cts'];
   await writeFile(join(temporary, 'tsconfig.json'), JSON.stringify(config));
   execFileSync(process.execPath, [join(root, 'node_modules/typescript/bin/tsc'), '-p', 'tsconfig.json'],
     { cwd: temporary, stdio: 'inherit' });

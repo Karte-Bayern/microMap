@@ -1,5 +1,13 @@
 # microMap release history
 
+## 0.6.1
+
+- Restore the 0.3 script paths for loaders that read package metadata, with TypeScript declarations beside the scripts. Preserve older camera snapshots and bundle type names. See [upgrade notes](docs/compatibility.md#upgrading-micromap) for the NodeNext option types.
+- Reuse geometry buffers and decode common MVT integers without BigInt arithmetic. Keep exact 64-bit IDs, aggregate limits and bounds checks.
+- Build GeoJSON indexes from contiguous sort keys and transfer large point collections in one coordinate buffer. Fall back to local preparation if an older worker lacks GeoJSON or promoted IDs.
+- Speed up point picking and standalone heatmaps. Reuse projected line vertices, skip unnecessary filter evaluations and colour only the area touched by visible heatmap stamps.
+- Respect camera transitions started by user callbacks and avoid rescheduling idle checks during movement.
+
 ## 0.6.0
 
 - Add a native, tree-shakable `/vector-tools` entry for MVT decoding, expressions and basic styles. Check the decoder's dependency footprint against the installed package.

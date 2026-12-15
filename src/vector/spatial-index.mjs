@@ -7,11 +7,16 @@ export function buildIndex(items) {
   if (items.length < 512) return null;
   const order = new Uint32Array(items.length);
   for (let i = 0; i < items.length; i++) order[i] = i;
-  const compare = axis => (a, b) => items[a].bbox[axis] - items[b].bbox[axis];
+  // Sort on contiguous keys. Reading items[i].bbox through object graphs
+  // on every comparison is expensive on large collections.
+  const key = new Float64Array(order.length);
+  const compare = (a, b) => key[a] - key[b];
   const n = Math.ceil(items.length / block);
   const strip = block * Math.ceil(Math.sqrt(n));
-  order.sort(compare(0));
-  for (let i = 0; i < order.length; i += strip) order.subarray(i, i + strip).sort(compare(1));
+  for (let i = 0; i < order.length; i++) key[i] = items[i].bbox[0];
+  order.sort(compare);
+  for (let i = 0; i < order.length; i++) key[i] = items[i].bbox[1];
+  for (let i = 0; i < order.length; i += strip) order.subarray(i, i + strip).sort(compare);
   const bounds = new Float64Array(4 * n);
   for (let i = 0; i < n; i++) {
     let x = Infinity, y = Infinity, u = -Infinity, v = -Infinity;

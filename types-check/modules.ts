@@ -21,6 +21,8 @@ import webgl = require('@karte.bayern/micromap/webgl');
 import offline = require('@karte.bayern/micromap/offline');
 import blueStyle from '@karte.bayern/micromap/styles/karte-bayern-blue';
 import bundle = require('@karte.bayern/micromap/bundle');
+import engine, { Map as BundleMap, type MapOptions } from '@karte.bayern/micromap/bundle';
+import type { default as esmEngine, microMap as esmCore } from '@karte.bayern/micromap/bundle' with { 'resolution-mode': 'import' };
 import { vector as bundledVector, geojson as overlay, export as png, ui as controls,
   raster as imagery, pmtiles as Archive, compose as combine, camera as animate } from '@karte.bayern/micromap/bundle';
 
@@ -33,14 +35,32 @@ const coreMap: microMap.MicroMap = bundle('#map', coreOptions);
 const mapOptions: bundle.MapOptions = { container: 'map' };
 const bundledMap: bundle.Map = new bundle.Map(mapOptions);
 const bundledMarker: bundle.Marker = new bundle.Marker().addTo(bundledMap);
-// @ts-expect-error CommonJS exports the core directly.
-bundle.default;
-async function checkESModule() {
+// In 0.3 a CommonJS default import used core options and the named
+// MapOptions described the MapLibre constructor. Check both without narrowing.
+function makeCore(options: engine.MapOptions): bundle.MicroMap {
+  return engine('#map', options);
+}
+function makeFacade(options: MapOptions): bundle.Map {
+  return new BundleMap(options);
+}
+const defaultExport: typeof bundle = bundle.default;
+const point: bundle.microMap.Point = [12, 48];
+const previousConfig: bundle.default.MapOptions = { tiles: false };
+const saved: engine.CameraState = {
+  center: [12, 48], zoom: 5, minZoom: 0, maxZoom: 20, zoomSnap: 1, bearing: 0, pitch: 0,
+  width: 800, height: 600, tileSize: 256, worldSize: 8192, maxPitch: 60, fov: 1, cameraDistance: 500, horizonRow: 0
+};
+const currentLimit: number = makeCore(previousConfig).getCameraState().minPitch;
+// @ts-expect-error CommonJS has no runtime microMap alias.
+bundle.microMap;
+async function checkESModule(options: esmCore.MapOptions, config: esmEngine.MapOptions) {
   const esm = await import('@karte.bayern/micromap/bundle');
   const core: typeof esm.microMap = esm.default;
-  const bare: microMap.MicroMap = core('#map', coreOptions);
+  const bare: esmCore.MicroMap = core('#map', options);
+  const snapshot: esmCore.CameraState = saved;
+  const tilePixel: esmCore.Point = point;
   const renderer: vector.Renderer = core.vector(bare, { tiles: false });
-  const facade: bundle.Map = new esm.Map(mapOptions);
+  const facade: bundle.Map = new esm.Map(config);
   new esm.Marker().addTo(facade);
   // @ts-expect-error The ES module namespace is not callable.
   esm('#map', coreOptions);

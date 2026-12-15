@@ -501,6 +501,17 @@ test('camera helpers, zoom and pitch limits and querySourceFeatures', async () =
   map.remove();
 });
 
+test('idle waits for a camera transition even if its easing initially holds the same view', { timeout: 3000 }, async t => {
+  const { map } = createMap({ style: { version: 8, sources: {}, layers: [] }, zoom: 4 });
+  t.after(() => map.remove());
+  await map.once('load');
+  const settled = map.once('idle');
+  map.easeTo({ zoom: 6, duration: 180, essential: true, easing: () => 0 });
+  await settled;
+  assert.equal(map.isEasing(), false);
+  assert.equal(map.getZoom(), 6);
+});
+
 test('runtime edits report completed frames and avoid redundant style events', { timeout: 3500 }, async t => {
   const { map } = createMap({ style: { version: 8, sources: {}, layers: [] } });
   t.after(() => map.remove());

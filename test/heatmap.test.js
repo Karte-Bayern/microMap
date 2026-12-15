@@ -19,6 +19,25 @@ function expected(palette, opacity) {
 }
 
 for (const file of ['microMap.heatmap.js', 'microMap.heatmap.min.js']) {
+  test(file + ': sparse heatmaps bound readback, clip edges and skip empty frames', t => {
+    const scene = fixture(require('../lib/' + file), 800, 600, { radius: 10, cellSize: 4, intensity: 0.1,
+      data: [{ coordinates: [401, 300] }, { coordinates: [402, 303], weight: 2 }] });
+    t.after(() => scene.destroy());
+    scene.draw();
+    assert.deepEqual(scene.reads, [[392, 292, 20, 20]]);
+    assert.deepEqual(scene.writes, [[392, 292]]);
+    assert.equal(scene.stamps.length, 1);
+    assert.ok(Math.abs(scene.stamps[0][2] - .3) < 1e-10);
+    scene.layer.setData([{ coordinates: [-2, 1] }]);
+    scene.draw();
+    assert.deepEqual(scene.reads.at(-1), [0, 0, 8, 12]);
+    scene.layer.setData([{ coordinates: [805, 607] }]);
+    scene.draw();
+    assert.deepEqual(scene.reads.at(-1), [796, 596, 4, 4]);
+    scene.layer.setTimeRange([0, 1]);
+    assert.equal(scene.draw(), undefined);
+    assert.equal(scene.reads.length, 3);
+  });
   test(file + ': every density byte retains exact colors across paint updates', () => {
     const scene = fixture(require('../lib/' + file));
     try {

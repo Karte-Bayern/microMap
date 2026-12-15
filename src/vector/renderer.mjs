@@ -1,4 +1,4 @@
-import { root, clamp, finite, positiveInteger, nonNegativeInteger, own, EARTH_CIRCUMFERENCE, worldX, worldY, now, lodFor, PATH_BUDGET_MS, lodTolerance, requestFrame, cancelFrame } from './util.mjs';
+import { vectorError, root, clamp, finite, positiveInteger, nonNegativeInteger, own, EARTH_CIRCUMFERENCE, worldX, worldY, now, lodFor, PATH_BUDGET_MS, lodTolerance, requestFrame, cancelFrame } from './util.mjs';
 import { normalizeStyle, cloneStyleValue, sameStyleValue, layerInstruction, typeMatches, passesFilter, layerText, cleanLabelText, evaluate, numberOr, styleZoomVisible, rasterLayer, callbackInstructions, textStyle, compileLayer, demLayer, basicStyle } from './style.mjs';
 import { scriptURL, decoderPool, decodeWith, releasePool, workerMessage, WORKER_NAME } from './worker.mjs';
 import { tileCache } from './cache.mjs';
@@ -28,23 +28,23 @@ export default function createEngine(microMap) {
 
   function vectorMap(map, options) {
     if (!map || typeof map.getContainer !== 'function' || typeof map.on !== 'function' || typeof map.off !== 'function') {
-      throw new Error('microMap.vector: pass a microMap instance');
+      throw vectorError('pass a microMap instance');
     }
-    if (typeof microMap !== 'function') throw new Error('microMap.vector: load microMap.js before microMap.vector.js');
+    if (typeof microMap !== 'function') throw vectorError('load microMap.js before microMap.vector.js');
     options = options || {};
     // tiles: false renders a style without a base vector source, e.g. only
     // GeoJSON and raster sources (or vector sources added later).
     if (options.tiles !== false && (!options.tiles || (typeof options.tiles !== 'string' && typeof options.tiles !== 'function'))) {
-      throw new Error('microMap.vector: options.tiles must be a vector-tile URL template or function (or false)');
+      throw vectorError('options.tiles must be a vector-tile URL template or function (or false)');
     }
     if (!options.offline && typeof root.fetch !== 'function' && typeof options.fetch !== 'function') {
-      throw new Error('microMap.vector: fetch is required to load vector tiles');
+      throw vectorError('fetch is required to load vector tiles');
     }
 
     var container = map.getContainer();
     var canvas = root.document.createElement('canvas');
     var context = canvas.getContext && canvas.getContext('2d');
-    if (!context) throw new Error('microMap.vector: Canvas 2D is required');
+    if (!context) throw vectorError('Canvas 2D is required');
     var source = options.tiles || null;
     var sourceVersion = 0;
     var minZoom = clamp(Math.ceil(finite(options.minZoom, 0)), 0, 30);
@@ -66,8 +66,8 @@ export default function createEngine(microMap) {
     var extraVectors = Object.create(null);
     var mvtClusterSettings = options.clusterMVT ? (options.clusterMVT === true ? {} : options.clusterMVT) : null;
     if (mvtClusterSettings) {
-      if (typeof style === 'function') throw new Error('microMap.vector: clusterMVT requires a declarative style');
-      if (!mvtClusterSettings || typeof mvtClusterSettings !== 'object' || Array.isArray(mvtClusterSettings)) throw new Error('microMap.vector: clusterMVT must be true or an options object');
+      if (typeof style === 'function') throw vectorError('clusterMVT requires a declarative style');
+      if (!mvtClusterSettings || typeof mvtClusterSettings !== 'object' || Array.isArray(mvtClusterSettings)) throw vectorError('clusterMVT must be true or an options object');
       mvtClusterSettings = {
         clusterRadius: clamp(finite(mvtClusterSettings.radius, 50), 0, 512),
         clusterMaxZoom: clamp(Math.floor(finite(mvtClusterSettings.maxZoom, 14)), 0, 24),
@@ -153,15 +153,15 @@ export default function createEngine(microMap) {
       if (value === false || value === null) return null;
       if (value === undefined) return cloneStyleValue(fallback, 0);
       if (!value || typeof value !== 'object' || Array.isArray(value)) {
-        throw new Error('microMap.vector: preload.direction must be an object, null, or false');
+        throw vectorError('preload.direction must be an object, null, or false');
       }
       var result = {};
       var number;
       number = +value.bearing;
-      if (!isFinite(number)) throw new Error('microMap.vector: preload.direction requires a finite bearing');
+      if (!isFinite(number)) throw vectorError('preload.direction requires a finite bearing');
       result.bearing = ((number % 360) + 360) % 360;
-      if (value.distance != null && !isFinite(+value.distance)) throw new Error('microMap.vector: preload.direction.distance must be finite');
-      if (value.width != null && !isFinite(+value.width)) throw new Error('microMap.vector: preload.direction.width must be finite');
+      if (value.distance != null && !isFinite(+value.distance)) throw vectorError('preload.direction.distance must be finite');
+      if (value.width != null && !isFinite(+value.width)) throw vectorError('preload.direction.width must be finite');
       result.distance = clamp(finite(value.distance, 2), 0, 16);
       result.width = clamp(Math.floor(finite(value.width, 1)), 0, 4);
       return result;
@@ -174,7 +174,7 @@ export default function createEngine(microMap) {
       var seen = Object.create(null);
       for (var i = 0; i < values.length && result.length < 4; i++) {
         var number = +values[i];
-        if (!isFinite(number)) throw new Error('microMap.vector: preload.zoom must contain finite relative zoom levels');
+        if (!isFinite(number)) throw vectorError('preload.zoom must contain finite relative zoom levels');
         number = clamp(Math.round(number), -4, 4);
         if (number && !seen[number]) {
           seen[number] = true;
@@ -189,7 +189,7 @@ export default function createEngine(microMap) {
       var defaults = value === true;
       if (defaults) value = {};
       if (!value || typeof value !== 'object' || Array.isArray(value)) {
-        throw new Error('microMap.vector: preload must be false, true, or an object');
+        throw vectorError('preload must be false, true, or an object');
       }
       var base = fallback || defaultPreloadConfig(defaults);
       return {
@@ -228,7 +228,7 @@ export default function createEngine(microMap) {
       if (value === null) return defaultNavigation();
       if (value === undefined) return result;
       if (!value || typeof value !== 'object' || Array.isArray(value)) {
-        throw new Error('microMap.vector: navigation must be an object or null');
+        throw vectorError('navigation must be an object or null');
       }
       var number;
       if (own(value, 'position')) result.position = normalizePosition(value.position);
@@ -236,18 +236,18 @@ export default function createEngine(microMap) {
         if (value.heading == null) result.heading = null;
         else {
           number = +value.heading;
-          if (!isFinite(number)) throw new Error('microMap.vector: navigation.heading must be finite');
+          if (!isFinite(number)) throw vectorError('navigation.heading must be finite');
           result.heading = ((number % 360) + 360) % 360;
         }
       }
       if (own(value, 'speed')) {
         number = +value.speed;
-        if (!isFinite(number)) throw new Error('microMap.vector: navigation.speed must be finite');
+        if (!isFinite(number)) throw vectorError('navigation.speed must be finite');
         result.speed = clamp(number, 0, 1000);
       }
       if (own(value, 'lookAhead')) {
         number = +value.lookAhead;
-        if (!isFinite(number)) throw new Error('microMap.vector: navigation.lookAhead must be finite');
+        if (!isFinite(number)) throw vectorError('navigation.lookAhead must be finite');
         result.lookAhead = clamp(number, 0, 120);
       }
       if (own(value, 'follow')) result.follow = !!value.follow;
@@ -1003,7 +1003,7 @@ export default function createEngine(microMap) {
         var vectorSource = entry.sourceId === primarySourceID ? null : extraVectors[entry.sourceId];
         var tileSource = entry.sourceId === primarySourceID ? source : vectorSource && vectorSource.tiles;
         url = templateUrl(tileSource, entry.z, entry.x, entry.y, subdomains, vectorSource ? vectorSource.tms : sourceTms);
-        if (typeof url !== 'string' || !url) throw new Error('microMap.vector: tile source returned no URL');
+        if (typeof url !== 'string' || !url) throw vectorError('tile source returned no URL');
       } catch (error) {
         if (entry.preload) delete preloadWanted[entry.key];
         var until = fail(entry, error);
@@ -1023,7 +1023,7 @@ export default function createEngine(microMap) {
       Promise.resolve(response).then(function (result) {
         if (!result || result.ok === false) {
           var s = result && +result.status;
-          var error = new Error('microMap.vector: tile request failed' + (s ? ' (' + s + ')' : ''));
+          var error = vectorError('tile request failed' + (s ? ' (' + s + ')' : ''));
           error.status = s;
           throw error;
         }
@@ -1031,7 +1031,7 @@ export default function createEngine(microMap) {
       }).then(function (buffer) {
         if (destroyed || !sourceCurrent(entry)) return;
         var byteLength = buffer && buffer.byteLength;
-        if (!byteLength && byteLength !== 0) throw new Error('microMap.vector: tile response is not an ArrayBuffer');
+        if (!byteLength && byteLength !== 0) throw vectorError('tile response is not an ArrayBuffer');
         var decodedResult;
         if (customDecoder) {
           try {
@@ -1175,7 +1175,7 @@ export default function createEngine(microMap) {
     }
 
     function featureTarget(feature) {
-      if (!feature || feature.id == null) throw new Error('microMap.vector: feature state needs { source, id }');
+      if (!feature || feature.id == null) throw vectorError('feature state needs { source, id }');
       var sourceId = feature.source || (typeof style !== 'function' && style.report ? style.report.source : null);
       return stateKey(sourceId, geojsonSources[sourceId] ? '' : feature.sourceLayer, feature.id);
     }
@@ -1244,7 +1244,7 @@ export default function createEngine(microMap) {
           ? new root.ImageData(new Uint8ClampedArray(image.data), image.width, image.height) : image;
         paint.putImageData(pixels, 0, 0);
       }
-      if (!(sourceWidth > 0) || !(sourceHeight > 0)) throw new Error('microMap.vector: image needs a width and height');
+      if (!(sourceWidth > 0) || !(sourceHeight > 0)) throw vectorError('image needs a width and height');
       return {
         source: source, sx: finite(imageOptions.x, 0), sy: finite(imageOptions.y, 0),
         sw: finite(imageOptions.sourceWidth, sourceWidth), sh: finite(imageOptions.sourceHeight, sourceHeight),
@@ -1255,7 +1255,7 @@ export default function createEngine(microMap) {
 
     function addImage(id, image, imageOptions) {
       id = String(id);
-      if (images.has(id)) throw new Error('microMap.vector: an image named "' + id + '" already exists');
+      if (images.has(id)) throw vectorError('an image named "' + id + '" already exists');
       images.set(id, imageEntry(image, imageOptions));
       imageVersion++;
       missingImages.delete(id);
@@ -1265,7 +1265,7 @@ export default function createEngine(microMap) {
 
     function updateImage(id, image) {
       var current = images.get(String(id));
-      if (!current) throw new Error('microMap.vector: no image named "' + id + '"');
+      if (!current) throw vectorError('no image named "' + id + '"');
       var next = imageEntry(image, { pixelRatio: current.pixelRatio, sdf: current.sdf });
       next.version = current.version + 1;
       images.set(String(id), next);
@@ -1310,7 +1310,7 @@ export default function createEngine(microMap) {
         if (cancel) spritesPending.add(cancel);
         var indexRequest = transformed(base + suffix + '.json', 'SpriteJSON');
         Promise.all([Promise.resolve(fetcher(indexRequest.url, requestOptionsFor(null, indexRequest))).then(function (response) {
-          if (!response || response.ok === false) throw new Error('microMap.vector: sprite request failed');
+          if (!response || response.ok === false) throw vectorError('sprite request failed');
           return response.json();
         }), loaded]).then(function (results) {
           if (token !== styleVersion || destroyed) return;
@@ -1960,7 +1960,7 @@ export default function createEngine(microMap) {
       var promise = new Promise(function (resolve, reject) {
         var source = geojsonSources[id];
         var run = !destroyed && source === current && source.clusters;
-        if (!run) { reject(new Error('microMap.vector: source ' + id + ' is not clustered')); return; }
+        if (!run) { reject(vectorError('source ' + id + ' is not clustered')); return; }
         resolve(compute(run));
       });
       if (typeof callback === 'function') promise.then(function (value) { callback(null, value); }, function (error) { callback(error); });
@@ -3937,12 +3937,12 @@ export default function createEngine(microMap) {
     function setTiles(nextSource, nextOptions) {
       if (destroyed) return api;
       if (nextSource !== false && (!nextSource || (typeof nextSource !== 'string' && typeof nextSource !== 'function'))) {
-        throw new Error('microMap.vector: tiles must be an MVT URL template or function (or false)');
+        throw vectorError('tiles must be an MVT URL template or function (or false)');
       }
       nextSource = nextSource || null;
       nextOptions = nextOptions || {};
       if (nextOptions.subdomains != null && (typeof nextOptions.subdomains !== 'string' || !nextOptions.subdomains)) {
-        throw new Error('microMap.vector: subdomains must be a non-empty string');
+        throw vectorError('subdomains must be a non-empty string');
       }
       clearRequests();
       source = nextSource;
@@ -3969,7 +3969,7 @@ export default function createEngine(microMap) {
       for (var key in options) settings[key] = options[key];
       if (nextOptions) for (key in nextOptions) settings[key] = nextOptions[key];
       var normalized = normalizeStyle(nextStyle, settings);
-      if (mvtClusterSettings && typeof normalized === 'function') throw new Error('microMap.vector: clusterMVT requires a declarative style');
+      if (mvtClusterSettings && typeof normalized === 'function') throw vectorError('clusterMVT requires a declarative style');
       clearRequests();
       for (var vectorID in extraVectors) if (extraVectors[vectorID].retryTimer) root.clearTimeout(extraVectors[vectorID].retryTimer);
       tiles.clear();
@@ -4561,7 +4561,7 @@ export default function createEngine(microMap) {
         tileJSONBase = new root.URL(url, root.location.href).href;
       }
     } catch (error) {}
-    if (typeof fetcher !== 'function') return Promise.reject(new Error('microMap.vector: fetch is required to load TileJSON'));
+    if (typeof fetcher !== 'function') return Promise.reject(vectorError('fetch is required to load TileJSON'));
     var request = { url: url };
     if (typeof options.transformRequest === 'function') {
       var changed = options.transformRequest(url, 'Source');
@@ -4575,7 +4575,7 @@ export default function createEngine(microMap) {
       if (request.credentials) init.credentials = request.credentials;
     }
     return Promise.resolve(fetcher(request.url, init)).then(function (response) {
-      if (!response || response.ok === false) throw new Error('microMap.vector: TileJSON request failed' + (response && response.status ? ' (' + response.status + ')' : ''));
+      if (!response || response.ok === false) throw vectorError('TileJSON request failed' + (response && response.status ? ' (' + response.status + ')' : ''));
       return response.json();
     }).then(function (tilejson) {
       var resolvedTemplate = vectorTileJSONTemplate(tilejson, tileJSONBase);

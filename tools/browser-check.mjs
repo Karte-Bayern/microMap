@@ -15,6 +15,8 @@ const pages = [
   'test/consumer-browser.html?min=1',
   'test/terrain-browser.html',
   'test/terrain-browser.html?min=1',
+  'test/heatmap-browser.html',
+  'test/heatmap-browser.html?min=1',
   'test/offline-browser.html',
   'test/offline-browser.html?min=1',
   'test/offline-map-browser.html',

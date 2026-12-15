@@ -191,10 +191,10 @@ test('falls back to main-thread decoding when the worker fails or is blocked', a
 
 const point = id => ({ type: 'Feature', id, properties: { label: 'Point ' + id },
   geometry: { type: 'Point', coordinates: [0, 0] } });
-function geoLayer(worker, options = {}) {
+function geoLayer(worker, options = {}, spec = {}) {
   const map = microMap(new FakeElement(), { tiles: false, center: [0, 0], zoom: 0 });
   const layer = microMapVector(map, { tiles: false, worker, ...options,
-    style: { version: 8, sources: { places: { type: 'geojson', data: point(0) } },
+    style: { version: 8, sources: { places: { type: 'geojson', data: point(0), ...spec } },
       layers: [{ id: 'dot', type: 'circle', source: 'places' }] } });
   return { map, layer, source: layer.getSource('places') };
 }
@@ -277,4 +277,90 @@ test('GeoJSON stays isolated when a worker crashes, is disabled or is blocked', 
     assert.deepEqual(source.getData(), point(9));
     assert.equal(layer.getRenderStats().worker, false);
   }
+});
+
+test('large point updates transfer one coordinate buffer and preserve snapshots and IDs', async t => {
+  const data = { type: 'FeatureCollection', features: Array.from({ length: 600 }, (_, i) => {
+    const feature = point(i + 1);
+    feature.properties.extra = { value: i };
+    if (i) feature.geometry.coordinates = [110, 30];
+    else feature.properties.code = 0;
+    return feature;
+  }) };
+  const expected = structuredClone(data);
+  const { map, layer, source } = geoLayer('/compact.js', {
+    fetch: async () => new Response(JSON.stringify(expected))
+  }, { promoteId: 'code' });
+  t.after(() => map.destroy());
+  const worker = FakeWorker.created.at(-1);
+  let reply;
+  worker.addEventListener('message', event => { reply = { ...event.data.source }; });
+  map.setZoom(1); // The style uses 512 px tiles.
+  const pending = source.setDataAsync(data);
+  data.features[0].properties.extra.value = -1;
+  data.features[0].geometry.coordinates[0] = 90;
+  assert.equal(await pending, true);
+  assert.equal(reply.data, null);
+  assert.ok(reply.features instanceof Float64Array);
+  assert.deepEqual(source.getData(), expected);
+  await wait();
+  const [hit] = layer.queryRenderedFeatures([128, 128]);
+  assert.equal(hit.id, 0);
+  assert.equal(hit.properties.extra.value, 0);
+  assert.equal(layer.querySourceFeatures('places')[1].id, 2);
+  assert.equal(await source.setDataAsync('/points'), true);
+  assert.deepEqual(source.getData(), expected);
+  const request = { id: 1, geojson: { data: expected, maxFeatures: 1000, maxCoordinates: 1000 } };
+  const compact = microMapVector.workerMessage({ ...request, compact: true });
+  assert.equal(compact.transfer.length, 3);
+  assert.equal(compact.message.source.features.length, expected.features.length * 2);
+  assert.equal(compact.message.source.data, null, 'the client already owns the snapshot');
+  const normal = microMapVector.workerMessage(request);
+  assert.equal(normal.transfer.length, 2, 'old clients still receive projected features');
+  assert.ok(normal.message.source.features[0].parts[0] instanceof Float64Array);
+  expected.features[1].geometry = { type: 'MultiPoint', coordinates: [[110, 30], [15, 20]] };
+  assert.equal(await source.setDataAsync('/points'), true);
+  assert.equal(reply.features[1].parts.length, 2, 'multi-point features keep every part');
+});
+
+test('older workers never publish an empty source or lose promoted IDs', async t => {
+  const first = geoLayer('/mvt-only.js', { fetch: async () => new Response(JSON.stringify(point(5))) });
+  t.after(() => first.map.destroy());
+  const mvt = FakeWorker.created.at(-1);
+  let posts = 0;
+  mvt.postMessage = ({ id }) => {
+    posts++;
+    mvt.dispatch('message', { data: { id, layers: [] } });
+  };
+  assert.equal(await first.source.setDataAsync(point(4)), true);
+  assert.equal(first.source.getData().id, 4);
+  assert.equal(await first.source.setDataAsync('/places'), true);
+  assert.equal(first.source.getData().id, 5);
+  assert.equal(posts, 1, 'subsequent GeoJSON requests skip MVT-only workers');
+  assert.equal(mvt.terminated, false);
+
+  const second = geoLayer('/0.5.js', {}, { cluster: true, promoteId: 'label' });
+  t.after(() => second.map.destroy());
+  const legacy = FakeWorker.created.at(-1);
+  const post = legacy.postMessage.bind(legacy);
+  legacy.postMessage = ({ id, geojson }) => post({ id, geojson: { ...geojson, promoteId: undefined } });
+  const data = { type: 'FeatureCollection', features: [point(7), point(8)] };
+  assert.equal(await second.source.setDataAsync(data), true);
+  const [cluster] = second.layer.querySourceFeatures('places');
+  const leaves = await second.source.getClusterLeaves(cluster.properties.cluster_id);
+  assert.deepEqual(leaves.map(f => f.id), ['Point 7', 'Point 8']);
+  assert.deepEqual(second.source.getData(), data);
+});
+
+test('superseded URL responses are discarded before reading their body', async t => {
+  let complete, reads = 0;
+  const { map, source } = geoLayer(false, { fetch: () => new Promise(resolve => { complete = resolve; }) });
+  t.after(() => map.destroy());
+  const pending = source.setDataAsync('/slow');
+  await Promise.resolve();
+  source.setData(point(4));
+  complete({ ok: true, json() { reads++; return point(5); } });
+  assert.equal(await pending, false);
+  assert.equal(reads, 0);
+  assert.equal(source.getData().id, 4);
 });

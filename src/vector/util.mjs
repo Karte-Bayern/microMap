@@ -2,6 +2,10 @@ const root = typeof globalThis !== 'undefined' ? globalThis : self;
 var requestFrame = root.requestAnimationFrame || function (fn) { return root.setTimeout(fn, 16); };
 var cancelFrame = root.cancelAnimationFrame || root.clearTimeout;
 var EARTH_CIRCUMFERENCE = 40075016.6856; // meters, WGS84 equator, for fill-extrusion's meters-to-pixels
+export function vectorError(message) {
+  return new Error('microMap.vector: ' + message);
+}
+
 function finite(value, fallback) {
   value = +value;
   return isFinite(value) ? value : fallback;

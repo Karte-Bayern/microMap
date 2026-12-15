@@ -1,5 +1,5 @@
 import namedColors from '../../lib/microMap.colors.json' with { type: 'json' };
-import { clamp, root, own } from './util.mjs';
+import { clamp, root, own, vectorError as styleError } from './util.mjs';
 import { prop, hasProp } from './decoder.mjs';
 
 // ---- Style expressions ---------------------------------------------------
@@ -10,10 +10,6 @@ import { prop, hasProp } from './decoder.mjs';
 // road width still draws from a few cached paths per tile.
 var GEOMETRY_TYPES = [null, 'Point', 'LineString', 'Polygon'];
 var EMPTY_CONTEXT = { zoom: 0, feature: null };
-
-function styleError(message) {
-  return new Error('microMap.vector: ' + message);
-}
 
 function constantNode(value) {
   return { fn: function () { return value; }, zoom: false, props: [], constant: true, value: value };

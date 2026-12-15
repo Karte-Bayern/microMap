@@ -108,7 +108,8 @@ declare namespace microMap {
     height: number;
     tileSize: number;
     worldSize: number;
-    minPitch: number;
+    /** Saved camera states from earlier versions omit the lower pitch limit. */
+    minPitch?: number;
     maxPitch: number;
     fov: number;
     cameraDistance: number;
@@ -252,7 +253,7 @@ declare namespace microMap {
     getBearing(): number;
     getPitch(): number;
     getBounds(): Bounds;
-    getCameraState(): CameraState;
+    getCameraState(): CameraState & { minPitch: number };
     getCamera(): Camera;
     project(lonLat: LonLat): Point;
     unproject(point: Point): LonLat;

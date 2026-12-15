@@ -1,8 +1,28 @@
 import { styleError } from './expressions.mjs';
-import { worldX, worldY } from './util.mjs';
+import { worldX, worldY, own } from './util.mjs';
 import { cloneStyleValue } from './style.mjs';
-import { newLayer, VectorFeature } from './decoder.mjs';
+import { newLayer, VectorFeature, promote } from './decoder.mjs';
 import { buildIndex, candidates } from './spatial-index.mjs';
+
+function propertiesOf(value) {
+  var properties = Object.create(null);
+  var source = value.properties;
+  if (source && typeof source === 'object') {
+    for (var key in source) if (own(source, key)) properties[key] = cloneStyleValue(source[key], 1);
+  }
+  return properties;
+}
+
+// Compact point collections share one transferred coordinate buffer.
+export function unpackPoints(data, coords, promoteId) {
+  return data.features.map((value, i) => {
+    const xy = coords.subarray(i * 2, i * 2 + 2);
+    const feature = { id: value.id == null ? null : value.id, type: 1, properties: propertiesOf(value),
+      parts: [xy], bbox: [xy[0], xy[1], xy[0], xy[1]], original: value };
+    if (promoteId != null) promote(feature, promoteId);
+    return feature;
+  });
+}
 
 function projectGeoJSON(data, maxGeoJSONFeatures, maxGeoJSONCoordinates) {
   var features = [];
@@ -13,23 +33,28 @@ function projectGeoJSON(data, maxGeoJSONFeatures, maxGeoJSONCoordinates) {
     var coordinates = geometry.coordinates;
     var parts = [];
     var kind = 0;
+    var bbox = [Infinity, Infinity, -Infinity, -Infinity];
     function part(positions, close) {
-      if (!Array.isArray(positions)) throw styleError('GeoJSON coordinates must be arrays');
-      var count = positions.length;
+      if (kind !== 1 && !Array.isArray(positions)) throw styleError('GeoJSON coordinates must be arrays');
+      var count = kind === 1 ? 1 : positions.length;
       if (close && count > 1 && positions[0][0] === positions[count - 1][0] && positions[0][1] === positions[count - 1][1]) count--;
       if ((budget.coordinates += count) > maxGeoJSONCoordinates) throw styleError('GeoJSON source has too many coordinates');
       var flat = new Float64Array(count * 2);
       for (var i = 0; i < count; i++) {
-        var position = positions[i];
+        var position = kind === 1 ? positions : positions[i];
         if (!position || !isFinite(+position[0]) || !isFinite(+position[1])) throw styleError('GeoJSON positions need finite coordinates');
-        flat[2 * i] = worldX(position[0]);
-        flat[2 * i + 1] = worldY(position[1]);
+        const x = flat[2 * i] = worldX(position[0]);
+        const y = flat[2 * i + 1] = worldY(position[1]);
+        bbox[0] = Math.min(bbox[0], x);
+        bbox[1] = Math.min(bbox[1], y);
+        bbox[2] = Math.max(bbox[2], x);
+        bbox[3] = Math.max(bbox[3], y);
       }
       if (count) parts.push(flat);
     }
     var i;
-    if (type === 'Point') { kind = 1; part([coordinates]); }
-    else if (type === 'MultiPoint') { kind = 1; for (i = 0; i < coordinates.length; i++) part([coordinates[i]]); }
+    if (type === 'Point') { kind = 1; part(coordinates); }
+    else if (type === 'MultiPoint') { kind = 1; for (i = 0; i < coordinates.length; i++) part(coordinates[i]); }
     else if (type === 'LineString') { kind = 2; part(coordinates); }
     else if (type === 'MultiLineString') { kind = 2; for (i = 0; i < coordinates.length; i++) part(coordinates[i]); }
     else if (type === 'Polygon') { kind = 3; for (i = 0; i < coordinates.length; i++) part(coordinates[i], true); }
@@ -40,21 +65,10 @@ function projectGeoJSON(data, maxGeoJSONFeatures, maxGeoJSONCoordinates) {
     } else throw styleError('unsupported GeoJSON geometry ' + String(type));
     if (!parts.length) return;
     if (features.length >= maxGeoJSONFeatures) throw styleError('GeoJSON source has too many features');
-    var bbox = [Infinity, Infinity, -Infinity, -Infinity];
-    for (i = 0; i < parts.length; i++) {
-      for (var c = 0; c < parts[i].length; c += 2) {
-        bbox[0] = Math.min(bbox[0], parts[i][c]);
-        bbox[1] = Math.min(bbox[1], parts[i][c + 1]);
-        bbox[2] = Math.max(bbox[2], parts[i][c]);
-        bbox[3] = Math.max(bbox[3], parts[i][c + 1]);
-      }
-    }
     features.push({ id: id, type: kind, properties: properties, parts: parts, bbox: bbox });
   }
   function feature(value) {
-    var properties = Object.create(null);
-    var source = value.properties && typeof value.properties === 'object' ? cloneStyleValue(value.properties, 0) : {};
-    for (var key in source) properties[key] = source[key];
+    var properties = propertiesOf(value);
     var before = features.length;
     add(value.geometry, value.id == null ? null : value.id, properties);
     for (var added = before; added < features.length; added++) features[added].original = value;

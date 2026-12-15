@@ -137,7 +137,7 @@ test('raster distribution exposes a package entry', () => {
   assert.ok(fs.existsSync(path.join(projectRoot, 'lib/microMap.raster.min.js')));
   assert.equal(typeof require(path.join(projectRoot, 'lib/microMap.raster.min.js')), 'function');
   const packageJson = JSON.parse(fs.readFileSync(path.join(projectRoot, 'package.json'), 'utf8'));
-  assert.deepEqual(packageJson.exports['./raster'], { types: './types/raster.d.ts', default: './lib/microMap.raster.js' });
+  assert.equal(packageJson.exports['./raster'], './lib/microMap.raster.js');
 });
 
 test.after(() => {

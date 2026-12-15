@@ -1,6 +1,6 @@
 {
   "name": "@karte.bayern/micromap",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "The open-source map engine of Karte.Bayern: lightweight, dependency-free web maps with a MapLibre-shaped API, vector and raster rendering, GeoJSON and UI modules.",
   "main": "lib/microMap.js",
   "browser": "lib/microMap.js",
@@ -11,22 +11,10 @@
       "types": "./types/micromap.d.ts",
       "default": "./lib/microMap.js"
     },
-    "./vector": {
-      "types": "./types/vector.d.ts",
-      "default": "./lib/microMap.vector.js"
-    },
-    "./geojson": {
-      "types": "./types/geojson.d.ts",
-      "default": "./lib/microMap.geojson.js"
-    },
-    "./field": {
-      "types": "./types/field.d.ts",
-      "default": "./lib/microMap.field.js"
-    },
-    "./inspect": {
-      "types": "./types/inspect.d.ts",
-      "default": "./lib/microMap.inspect.js"
-    },
+    "./vector": "./lib/microMap.vector.js",
+    "./geojson": "./lib/microMap.geojson.js",
+    "./field": "./lib/microMap.field.js",
+    "./inspect": "./lib/microMap.inspect.js",
     "./formats": {
       "types": "./types/formats.d.ts",
       "default": "./lib/microMap.formats.js"
@@ -35,58 +23,19 @@
       "types": "./types/sources.d.ts",
       "default": "./lib/microMap.sources.js"
     },
-    "./measure": {
-      "types": "./types/measure.d.ts",
-      "default": "./lib/microMap.measure.js"
-    },
-    "./export": {
-      "types": "./types/export.d.ts",
-      "default": "./lib/microMap.export.js"
-    },
-    "./pmtiles": {
-      "types": "./types/pmtiles.d.ts",
-      "default": "./lib/microMap.pmtiles.js"
-    },
-    "./mmt": {
-      "types": "./types/mmt.d.ts",
-      "default": "./lib/microMap.mmt.js"
-    },
-    "./mlt": {
-      "types": "./types/mlt.d.ts",
-      "default": "./lib/microMap.mlt.js"
-    },
-    "./heatmap": {
-      "types": "./types/heatmap.d.ts",
-      "default": "./lib/microMap.heatmap.js"
-    },
-    "./graticule": {
-      "types": "./types/graticule.d.ts",
-      "default": "./lib/microMap.graticule.js"
-    },
-    "./scenario": {
-      "types": "./types/scenario.d.ts",
-      "default": "./lib/microMap.scenario.js"
-    },
-    "./network": {
-      "types": "./types/network.d.ts",
-      "default": "./lib/microMap.network.js"
-    },
-    "./camera": {
-      "types": "./types/camera.d.ts",
-      "default": "./lib/microMap.camera.js"
-    },
-    "./compose": {
-      "types": "./types/compose.d.ts",
-      "default": "./lib/microMap.compose.js"
-    },
-    "./raster": {
-      "types": "./types/raster.d.ts",
-      "default": "./lib/microMap.raster.js"
-    },
-    "./webgl": {
-      "types": "./types/webgl.d.ts",
-      "default": "./lib/microMap.webgl.js"
-    },
+    "./measure": "./lib/microMap.measure.js",
+    "./export": "./lib/microMap.export.js",
+    "./pmtiles": "./lib/microMap.pmtiles.js",
+    "./mmt": "./lib/microMap.mmt.js",
+    "./mlt": "./lib/microMap.mlt.js",
+    "./heatmap": "./lib/microMap.heatmap.js",
+    "./graticule": "./lib/microMap.graticule.js",
+    "./scenario": "./lib/microMap.scenario.js",
+    "./network": "./lib/microMap.network.js",
+    "./camera": "./lib/microMap.camera.js",
+    "./compose": "./lib/microMap.compose.js",
+    "./raster": "./lib/microMap.raster.js",
+    "./webgl": "./lib/microMap.webgl.js",
     "./maplibre": {
       "types": "./types/maplibre.d.ts",
       "default": "./lib/microMap.maplibre.js"
@@ -101,46 +50,16 @@
       "require": "./dist/micromap.cjs",
       "default": "./dist/micromap.min.js"
     },
-    "./microMap.js": {
-      "types": "./types/micromap.d.ts",
-      "default": "./lib/microMap.js"
-    },
-    "./microMap.min.js": {
-      "types": "./types/micromap.d.ts",
-      "default": "./lib/microMap.min.js"
-    },
-    "./microMap.vector.js": {
-      "types": "./types/vector.d.ts",
-      "default": "./lib/microMap.vector.js"
-    },
-    "./microMap.vector.min.js": {
-      "types": "./types/vector.d.ts",
-      "default": "./lib/microMap.vector.min.js"
-    },
-    "./microMap.geojson.js": {
-      "types": "./types/geojson.d.ts",
-      "default": "./lib/microMap.geojson.js"
-    },
-    "./microMap.geojson.min.js": {
-      "types": "./types/geojson.d.ts",
-      "default": "./lib/microMap.geojson.min.js"
-    },
-    "./microMap.field.js": {
-      "types": "./types/field.d.ts",
-      "default": "./lib/microMap.field.js"
-    },
-    "./microMap.field.min.js": {
-      "types": "./types/field.d.ts",
-      "default": "./lib/microMap.field.min.js"
-    },
-    "./microMap.inspect.js": {
-      "types": "./types/inspect.d.ts",
-      "default": "./lib/microMap.inspect.js"
-    },
-    "./microMap.inspect.min.js": {
-      "types": "./types/inspect.d.ts",
-      "default": "./lib/microMap.inspect.min.js"
-    },
+    "./microMap.js": "./lib/microMap.js",
+    "./microMap.min.js": "./lib/microMap.min.js",
+    "./microMap.vector.js": "./lib/microMap.vector.js",
+    "./microMap.vector.min.js": "./lib/microMap.vector.min.js",
+    "./microMap.geojson.js": "./lib/microMap.geojson.js",
+    "./microMap.geojson.min.js": "./lib/microMap.geojson.min.js",
+    "./microMap.field.js": "./lib/microMap.field.js",
+    "./microMap.field.min.js": "./lib/microMap.field.min.js",
+    "./microMap.inspect.js": "./lib/microMap.inspect.js",
+    "./microMap.inspect.min.js": "./lib/microMap.inspect.min.js",
     "./microMap.formats.js": {
       "types": "./types/formats.d.ts",
       "default": "./lib/microMap.formats.js"
@@ -157,139 +76,40 @@
       "types": "./types/sources.d.ts",
       "default": "./lib/microMap.sources.min.js"
     },
-    "./microMap.measure.js": {
-      "types": "./types/measure.d.ts",
-      "default": "./lib/microMap.measure.js"
-    },
-    "./microMap.measure.min.js": {
-      "types": "./types/measure.d.ts",
-      "default": "./lib/microMap.measure.min.js"
-    },
-    "./microMap.export.js": {
-      "types": "./types/export.d.ts",
-      "default": "./lib/microMap.export.js"
-    },
-    "./microMap.export.min.js": {
-      "types": "./types/export.d.ts",
-      "default": "./lib/microMap.export.min.js"
-    },
-    "./microMap.pmtiles.js": {
-      "types": "./types/pmtiles.d.ts",
-      "default": "./lib/microMap.pmtiles.js"
-    },
-    "./microMap.pmtiles.min.js": {
-      "types": "./types/pmtiles.d.ts",
-      "default": "./lib/microMap.pmtiles.min.js"
-    },
-    "./microMap.mmt.js": {
-      "types": "./types/mmt.d.ts",
-      "default": "./lib/microMap.mmt.js"
-    },
-    "./microMap.mmt.min.js": {
-      "types": "./types/mmt.d.ts",
-      "default": "./lib/microMap.mmt.min.js"
-    },
-    "./microMap.mlt.js": {
-      "types": "./types/mlt.d.ts",
-      "default": "./lib/microMap.mlt.js"
-    },
-    "./microMap.mlt.min.js": {
-      "types": "./types/mlt.d.ts",
-      "default": "./lib/microMap.mlt.min.js"
-    },
-    "./microMap.heatmap.js": {
-      "types": "./types/heatmap.d.ts",
-      "default": "./lib/microMap.heatmap.js"
-    },
-    "./microMap.heatmap.min.js": {
-      "types": "./types/heatmap.d.ts",
-      "default": "./lib/microMap.heatmap.min.js"
-    },
-    "./microMap.graticule.js": {
-      "types": "./types/graticule.d.ts",
-      "default": "./lib/microMap.graticule.js"
-    },
-    "./microMap.graticule.min.js": {
-      "types": "./types/graticule.d.ts",
-      "default": "./lib/microMap.graticule.min.js"
-    },
-    "./microMap.scenario.js": {
-      "types": "./types/scenario.d.ts",
-      "default": "./lib/microMap.scenario.js"
-    },
-    "./microMap.scenario.min.js": {
-      "types": "./types/scenario.d.ts",
-      "default": "./lib/microMap.scenario.min.js"
-    },
-    "./microMap.network.js": {
-      "types": "./types/network.d.ts",
-      "default": "./lib/microMap.network.js"
-    },
-    "./microMap.network.min.js": {
-      "types": "./types/network.d.ts",
-      "default": "./lib/microMap.network.min.js"
-    },
-    "./microMap.camera.js": {
-      "types": "./types/camera.d.ts",
-      "default": "./lib/microMap.camera.js"
-    },
-    "./microMap.camera.min.js": {
-      "types": "./types/camera.d.ts",
-      "default": "./lib/microMap.camera.min.js"
-    },
-    "./microMap.compose.js": {
-      "types": "./types/compose.d.ts",
-      "default": "./lib/microMap.compose.js"
-    },
-    "./microMap.compose.min.js": {
-      "types": "./types/compose.d.ts",
-      "default": "./lib/microMap.compose.min.js"
-    },
-    "./microMap.raster.js": {
-      "types": "./types/raster.d.ts",
-      "default": "./lib/microMap.raster.js"
-    },
-    "./microMap.raster.min.js": {
-      "types": "./types/raster.d.ts",
-      "default": "./lib/microMap.raster.min.js"
-    },
-    "./microMap.webgl.js": {
-      "types": "./types/webgl.d.ts",
-      "default": "./lib/microMap.webgl.js"
-    },
-    "./microMap.webgl.min.js": {
-      "types": "./types/webgl.d.ts",
-      "default": "./lib/microMap.webgl.min.js"
-    },
-    "./ui": {
-      "types": "./types/ui.d.ts",
-      "default": "./lib/microMap.ui.js"
-    },
-    "./microMap.ui.js": {
-      "types": "./types/ui.d.ts",
-      "default": "./lib/microMap.ui.js"
-    },
-    "./microMap.ui.min.js": {
-      "types": "./types/ui.d.ts",
-      "default": "./lib/microMap.ui.min.js"
-    },
-    "./styles/karte-bayern-blue": {
-      "types": "./types/karte-bayern-blue.d.ts",
-      "default": "./styles/karte-bayern-blue.js"
-    },
-    "./microMap.maplibre.js": {
-      "types": "./types/maplibre.d.ts",
-      "default": "./lib/microMap.maplibre.js"
-    },
-    "./microMap.maplibre.min.js": {
-      "types": "./types/maplibre.d.ts",
-      "default": "./lib/microMap.maplibre.min.js"
-    },
+    "./microMap.measure.js": "./lib/microMap.measure.js",
+    "./microMap.measure.min.js": "./lib/microMap.measure.min.js",
+    "./microMap.export.js": "./lib/microMap.export.js",
+    "./microMap.export.min.js": "./lib/microMap.export.min.js",
+    "./microMap.pmtiles.js": "./lib/microMap.pmtiles.js",
+    "./microMap.pmtiles.min.js": "./lib/microMap.pmtiles.min.js",
+    "./microMap.mmt.js": "./lib/microMap.mmt.js",
+    "./microMap.mmt.min.js": "./lib/microMap.mmt.min.js",
+    "./microMap.mlt.js": "./lib/microMap.mlt.js",
+    "./microMap.mlt.min.js": "./lib/microMap.mlt.min.js",
+    "./microMap.heatmap.js": "./lib/microMap.heatmap.js",
+    "./microMap.heatmap.min.js": "./lib/microMap.heatmap.min.js",
+    "./microMap.graticule.js": "./lib/microMap.graticule.js",
+    "./microMap.graticule.min.js": "./lib/microMap.graticule.min.js",
+    "./microMap.scenario.js": "./lib/microMap.scenario.js",
+    "./microMap.scenario.min.js": "./lib/microMap.scenario.min.js",
+    "./microMap.network.js": "./lib/microMap.network.js",
+    "./microMap.network.min.js": "./lib/microMap.network.min.js",
+    "./microMap.camera.js": "./lib/microMap.camera.js",
+    "./microMap.camera.min.js": "./lib/microMap.camera.min.js",
+    "./microMap.compose.js": "./lib/microMap.compose.js",
+    "./microMap.compose.min.js": "./lib/microMap.compose.min.js",
+    "./microMap.raster.js": "./lib/microMap.raster.js",
+    "./microMap.raster.min.js": "./lib/microMap.raster.min.js",
+    "./microMap.webgl.js": "./lib/microMap.webgl.js",
+    "./microMap.webgl.min.js": "./lib/microMap.webgl.min.js",
+    "./ui": "./lib/microMap.ui.js",
+    "./microMap.ui.js": "./lib/microMap.ui.js",
+    "./microMap.ui.min.js": "./lib/microMap.ui.min.js",
+    "./styles/karte-bayern-blue": "./styles/karte-bayern-blue.js",
+    "./microMap.maplibre.js": "./lib/microMap.maplibre.js",
+    "./microMap.maplibre.min.js": "./lib/microMap.maplibre.min.js",
     "./dist/micromap.min.js": "./dist/micromap.min.js",
-    "./dist/micromap.mjs": {
-      "types": "./types/bundle.d.mts",
-      "default": "./dist/micromap.mjs"
-    },
+    "./dist/micromap.mjs": "./dist/micromap.mjs",
     "./package.json": "./package.json",
     "./offline": {
       "types": "./types/offline.d.ts",
@@ -317,6 +137,7 @@
     "dist",
     "types",
     "styles/karte-bayern-blue.js",
+    "styles/karte-bayern-blue.d.ts",
     "README.md",
     "docs/reference.md",
     "docs/modules.md",
@@ -341,7 +162,7 @@
     "check:package": "node tools/check-package.mjs",
     "prepack": "npm run build",
     "prepublishOnly": "npm run check",
-    "check:types": "tsc -p types/tsconfig.json",
+    "check:types": "tsc -p types/tsconfig.json && tsc -p types/tsconfig.bundler.json",
     "check:browser": "node tools/browser-check.mjs"
   },
   "devDependencies": {
