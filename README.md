@@ -47,10 +47,15 @@ map.on('load', () => {
   required, plain `<script>` tags work.
 - **Works without a GPU.** Map tiles are painted with Canvas 2D and composited
   by the browser; WebGL is only an accelerator for 3D buildings.
+- **Offline maps.** The optional [IndexedDB cache](docs/offline.md) can
+  replay previously loaded public tiles, styles, sprites and GeoJSON.
+- **Rendering under load.** [Worker processing and adaptive resolution](docs/maplibre.md#rendering-under-load)
+  let applications move GeoJSON preparation off the main thread and reduce
+  the rendering cost of panning on high-density screens.
 - **Typed.** TypeScript declarations for the core, the MapLibre API and the
   bundle are included.
 
-| | microMap 0.4 | MapLibre GL JS 6 |
+| | microMap 0.5 | MapLibre GL JS 6 |
 | --- | --- | --- |
 | Download (min+gzip, general-purpose bundle) | ~130 KB | ~156 KB (main + worker) |
 | Raster-only map | ~16 KB | ~156 KB |

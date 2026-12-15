@@ -11,8 +11,13 @@ declare const core: microMap.MicroMap;
 core.setView(options.center!, options.zoom).setPitch(20).getCamera();
 core.setTiles('/{z}/{x}/{y}.png', { scheme: 'tms' });
 
-const map: maplibre.Map = new maplibre.Map({ container: 'map', style: { version: 8, sources: {}, layers: [] } });
+import offline = require('../types/offline');
+const cache = offline({ name: 'city', mode: 'cache-first' });
+const map: maplibre.Map = new maplibre.Map({ offline: cache, adaptiveQuality: { targetFrameMs: 16 }, container: 'map', style: { version: 8, sources: {}, layers: [] } });
 map.addLayer({ id: 'background', type: 'background' }).setPaintProperty('background', 'background-color', '#fff');
+const usingWorker: boolean = map.getRenderStats().worker;
+const updated: Promise<boolean> | undefined = map.getSource('points')?.setDataAsync?.('/points.json');
+void [usingWorker, updated];
 map.on('load', () => map.getCenter().toArray());
 
 const named: typeof bundle.Map = bundle.Map;

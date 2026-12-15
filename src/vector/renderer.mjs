@@ -8,12 +8,13 @@ import { templateUrl, vectorTileJSONTemplate } from './tiles.mjs';
 import { limitsFor, normalizeDecodedTile, newLayer, VectorFeature, prop, decodeMVT } from './decoder.mjs';
 import { extrusionPrism, drawExtrusions, extrusionProgram, triangulate, LIGHT_X, LIGHT_Y, extrusionMatrix, shadeOf, LIGHT_Z } from './buildings.mjs';
 import { shadeDEM, reliefStops, reliefDEM } from './terrain.mjs';
-import { projectGeoJSON, virtualLayer } from './geojson.mjs';
+import { virtualLayer } from './geojson.mjs';
 import { clusterSource, clusterById, clusterFeature, clusterLeaves } from './clustering.mjs';
 import { emitCircles, emitPath, NO_DASH, simplifyMask, offsetLine, instructionPainted, paintInstruction, drawFeature, layerMayPaintGround } from './geometry.mjs';
 import { kernelSprite, heatmapRamp } from './heatmap.mjs';
 import { createQueries } from './query.mjs';
-import { buildIndex } from './spatial-index.mjs';
+import { geoJSONSource } from './sources.mjs';
+import { adaptiveQuality } from './quality.mjs';
 
 export default function createEngine(microMap) {
   function vectorMap(map, options) {
@@ -27,7 +28,7 @@ export default function createEngine(microMap) {
     if (options.tiles !== false && (!options.tiles || (typeof options.tiles !== 'string' && typeof options.tiles !== 'function'))) {
       throw new Error('microMap.vector: options.tiles must be a vector-tile URL template or function (or false)');
     }
-    if (typeof root.fetch !== 'function' && typeof options.fetch !== 'function') {
+    if (!options.offline && typeof root.fetch !== 'function' && typeof options.fetch !== 'function') {
       throw new Error('microMap.vector: fetch is required to load vector tiles');
     }
 
@@ -47,7 +48,7 @@ export default function createEngine(microMap) {
     var maxFallbackZoomDelta = nonNegativeInteger(options.maxFallbackZoomDelta, 2, 30);
     var retryDelay = positiveInteger(options.retryDelay, 5000, 600000);
     var subdomains = typeof options.subdomains === 'string' && options.subdomains ? options.subdomains : 'abc';
-    var fetcher = options.fetch || root.fetch;
+    var fetcher = options.offline ? options.offline.fetch : options.fetch || root.fetch;
     var fetchOptions = options.fetchOptions || null;
     var style = normalizeStyle(options.style == null ? options.layers : options.style, options);
     var styleDocument = options.style && options.style.version === 8 ? cloneStyleValue(options.style, 0) : null;
@@ -69,6 +70,11 @@ export default function createEngine(microMap) {
     // A DPR cap bounds fill-rate on 3x/4x phones (MapLibre-like crispness
     // up to 2x by default, as in microMap.webgl); maxDpr: 4 restores it.
     var maxDpr = clamp(finite(options.maxDpr, 2), 1, 4);
+    var quality = options.adaptiveQuality && adaptiveQuality(options.adaptiveQuality, schedule);
+    function pixelRatio() {
+      const ratio = clamp(finite(root.devicePixelRatio, 1), 1, maxDpr);
+      return quality ? quality.ratio(ratio) : ratio;
+    }
     var frameStart = 0;
     var pathBuilds = 0;
     var pathStale = false;
@@ -91,7 +97,7 @@ export default function createEngine(microMap) {
     var destroyed = false;
     var width = 0;
     var height = 0;
-    var dpr = 1;
+    var dpr = pixelRatio();
     var useCounter = 0;
     var imageVersion = 0;
     var rasterVersion = 0;
@@ -993,6 +999,7 @@ export default function createEngine(microMap) {
     // into needless provider traffic. Network failures and the HTTP statuses
     // that explicitly describe a temporary condition remain retryable.
     function fail(entry, error) {
+      if (error && error.code === 'OFFLINE_MISS') return -1;
       var status = error && +error.status;
       var until = status >= 400 && status < 500 && status !== 408 && status !== 429 ? -1 : Date.now() + retryDelay;
       errors.set(entry.key, until);
@@ -1073,7 +1080,7 @@ export default function createEngine(microMap) {
           var until = fail(entry, error);
           // A 404 is an empty tile for sparse sources: keep an empty entry so
           // the area is complete (no stale fallback) and GeoJSON still draws.
-          if (error && +error.status === 404 && !cache[entry.key]) {
+          if (error && (+error.status === 404 || error.code === 'OFFLINE_MISS') && !cache[entry.key]) {
             storeTile(entry, entry.key, entry.sourceId, null, 0, ++useCounter);
           }
           emit('tileerror', { source: entry.sourceId, z: entry.z, x: entry.x, y: entry.y, url: entry.url, error: error, preload: !!entry.preload });
@@ -1294,6 +1301,15 @@ export default function createEngine(microMap) {
       return image || null;
     }
 
+    function imageRequest(image, url, kind) {
+      const request = transformed(url, kind);
+      if (options.offline && !/^(data:|blob:)/.test(request.url)) {
+        return options.offline.image(image, request.url, requestOptionsFor(null, request));
+      }
+      image.src = request.url;
+    }
+    const spritesPending = new Set();
+
     // MapLibre sprites: `url.json` plus `url.png` (with @2x on dense
     // screens), or a list of { id, url } whose images are named "id:name".
     function loadSprites(sprite) {
@@ -1306,13 +1322,15 @@ export default function createEngine(microMap) {
         var sheet = root.document.createElement('img');
         sheet.crossOrigin = rasterCrossOrigin == null ? 'anonymous' : rasterCrossOrigin;
         var loaded = new Promise(function (resolve, reject) { sheet.onload = resolve; sheet.onerror = reject; });
-        sheet.src = transformed(base + suffix + '.png', 'SpriteImage').url;
+        const token = styleVersion;
+        const cancel = imageRequest(sheet, base + suffix + '.png', 'SpriteImage');
+        if (cancel) spritesPending.add(cancel);
         var indexRequest = transformed(base + suffix + '.json', 'SpriteJSON');
         Promise.all([Promise.resolve(fetcher(indexRequest.url, requestOptionsFor(null, indexRequest))).then(function (response) {
           if (!response || response.ok === false) throw new Error('microMap.vector: sprite request failed');
           return response.json();
         }), loaded]).then(function (results) {
-          if (destroyed) return;
+          if (token !== styleVersion || destroyed) return;
           var index = results[0] || {};
           for (var name in index) {
             var frame = index[name];
@@ -1326,8 +1344,8 @@ export default function createEngine(microMap) {
           emit('spriteload', { id: entry.id || 'default' });
           schedule();
         }).catch(function (error) {
-          if (!destroyed) emit('error', { error: error, sprite: entry.id || 'default' });
-        });
+          if (!destroyed && token === styleVersion) emit('error', { error: error, sprite: entry.id || 'default' });
+        }).finally(() => spritesPending.delete(cancel));
       });
     }
 
@@ -1425,6 +1443,7 @@ export default function createEngine(microMap) {
       rasterTiles.forEach(function (tile, key) {
         if (id != null && key.indexOf(id + '/') !== 0) return;
         tile.cancelled = true;
+        if (tile.cancel) tile.cancel();
         if (!tile.loaded && !tile.failed) rasterLoading = Math.max(0, rasterLoading - 1);
         if (tile.image) tile.image.onload = tile.image.onerror = null;
         forgetDEMTile(tile);
@@ -1564,17 +1583,17 @@ export default function createEngine(microMap) {
           root.setTimeout(ready, 250);
         } else ready();
       };
-      image.onerror = function () {
+      image.onerror = function (event) {
         if (tile.cancelled) return;
         image.onload = image.onerror = null;
         rasterLoading = Math.max(0, rasterLoading - 1);
         source.pending--;
         tile.failed = true;
         rasterVersion++;
-        emit('tileerror', { source: id, z: z, x: x, y: y, raster: true });
+        emit('tileerror', { source: id, z: z, x: x, y: y, raster: true, error: event && event.error });
         schedule();
       };
-      image.src = transformed(rasterURL(source, z, x, y), 'Tile').url;
+      tile.cancel = imageRequest(image, rasterURL(source, z, x, y), 'Tile');
       return tile;
     }
 
@@ -1876,41 +1895,34 @@ export default function createEngine(microMap) {
     var maxGeoJSONFeatures = positiveInteger(options.maxGeoJSONFeatures, 50000, 500000);
     var maxGeoJSONCoordinates = positiveInteger(options.maxGeoJSONCoordinates, 1000000, 10000000);
 
-    // `data` may be a URL, as in MapLibre: the source starts empty and fills
-    // once the document arrives (a newer setData() wins over a late response).
+    function clearSourceWork() {
+      for (const id in geojsonSources) geojsonSources[id].cancel();
+      for (const cancel of spritesPending) cancel();
+      spritesPending.clear();
+    }
+
+    function loadGeoJSON(url, controller) {
+      const request = transformed(url, 'Source');
+      return fetcher(request.url, requestOptionsFor(controller, request));
+    }
+
     function setSourceData(id, data, specification) {
-      var url = typeof data === 'string' ? data : null;
-      if (url) data = null;
-      var features = projectGeoJSON(data == null ? { type: 'FeatureCollection', features: [] } : data, maxGeoJSONFeatures, maxGeoJSONCoordinates);
-      var previous = geojsonSources[id];
-      var settings = specification || (previous && previous.settings) || {};
-      var entry = geojsonSources[id] = {
-        version: (previous ? previous.version : 0) + 1, features: features, settings: settings,
-        indexes: settings.cluster ? {} : { '-1': buildIndex(features) },
-        clusters: settings.cluster ? clusterSource(features, settings) : null,
-        data: cloneStyleValue(data == null ? { type: 'FeatureCollection', features: [] } : data, 0),
-        url: url, loading: !!url
-      };
+      const entry = geojsonSources[id] || geoJSONSource(specification, maxGeoJSONFeatures, maxGeoJSONCoordinates, error => {
+        rendered = null;
+        schedule();
+        emit(error ? 'sourceerror' : 'sourcedata', { source: id, error, dataType: 'source' });
+      });
+      const url = typeof data === 'string';
+      if (!url || !entry.version) entry.set(url ? null : data);
+      geojsonSources[id] = entry;
+      if (url) {
+        entry.url = data;
+        // load() reports failures to the event API. Only setDataAsync
+        // exposes a rejecting promise to its caller.
+        entry.load(data, decoder, loadGeoJSON).catch(() => {});
+      }
       rendered = null;
       schedule();
-      if (!url) return;
-      Promise.resolve().then(function () {
-        var request = transformed(url, 'Source');
-        return fetcher(request.url, requestOptionsFor(null, request));
-      }).then(function (response) {
-        if (!response || response.ok === false) throw styleError('GeoJSON request failed' + (response && response.status ? ' (' + response.status + ')' : ''));
-        return response.json();
-      }).then(function (json) {
-        if (destroyed || geojsonSources[id] !== entry) return;
-        setSourceData(id, json, settings);
-        geojsonSources[id].url = url;
-        emit('sourcedata', { source: id, dataType: 'source' });
-      }).catch(function (error) {
-        if (destroyed || geojsonSources[id] !== entry) return;
-        entry.loading = false;
-        emit('sourceerror', { source: id, error: error });
-        schedule();
-      });
     }
 
     // MVT points are clustered per decoded tile. This keeps work bounded and
@@ -3751,7 +3763,7 @@ export default function createEngine(microMap) {
     function resizeCanvas() {
       width = Math.max(0, container.clientWidth || 0);
       height = Math.max(0, container.clientHeight || 0);
-      dpr = clamp(finite(root.devicePixelRatio, 1), 1, maxDpr);
+      dpr = pixelRatio();
       var pixelWidth = Math.round(width * dpr);
       var pixelHeight = Math.round(height * dpr);
       if (canvas.width !== pixelWidth) canvas.width = pixelWidth;
@@ -3792,9 +3804,7 @@ export default function createEngine(microMap) {
       var metrics = mapMetrics();
       if (metrics.camera) {
         drawTilted(metrics);
-        releaseBuckets();
-        trimCache(needed);
-        renderDuration = now() - frameStart;
+        finishDraw();
         return;
       }
       if (tiltHost) hideTilt();
@@ -3820,11 +3830,16 @@ export default function createEngine(microMap) {
       }
       drain();
       render(metrics, currentZoom);
-      releaseBuckets();
-      trimCache(needed);
+      finishDraw();
       // Paths reused past their detail level are finished in later frames.
       if (pathStale) schedule();
+    }
+
+    function finishDraw() {
+      releaseBuckets();
+      trimCache(needed);
       renderDuration = now() - frameStart;
+      if (quality) quality.frame(renderDuration, dpr);
     }
 
     function schedule() {
@@ -3913,6 +3928,7 @@ export default function createEngine(microMap) {
 
     function onMapChange(event) {
       if (event && event.type === 'zoom') zooming = true;
+      if (quality && event && event.type === 'move') quality.move();
       schedule();
       scheduleConfiguredPreload();
     }
@@ -3983,6 +3999,7 @@ export default function createEngine(microMap) {
       if (styleDocument) sourceTms = (nextOptions && nextOptions.scheme != null ? nextOptions.scheme :
         styleDocument.sources && styleDocument.sources[primarySourceID] && styleDocument.sources[primarySourceID].scheme) === 'tms';
       styleVersion++;
+      clearSourceWork();
       registerStyleSources();
       registerRasterSources();
       registerStyleVectors();
@@ -4092,7 +4109,8 @@ export default function createEngine(microMap) {
         }).catch(function (error) {
           if (destroyed || extraVectors[id] !== descriptor) return;
           emit('sourceerror', { source: id, error: error });
-          var status = error && +error.status;
+          if (error && error.code === 'OFFLINE_MISS') return -1;
+      var status = error && +error.status;
           if ((error && (error.permanent || error.name === 'SyntaxError')) ||
               (status >= 400 && status < 500 && status !== 408 && status !== 429)) return;
           descriptor.retryTimer = root.setTimeout(function () {
@@ -4196,6 +4214,10 @@ export default function createEngine(microMap) {
           if (!destroyed && own(geojsonSources, id)) setSourceData(id, data);
           return source;
         },
+        setDataAsync: function (data) {
+          if (destroyed || !own(geojsonSources, id)) return Promise.resolve(false);
+          return geojsonSources[id].load(data, decoder, typeof data === 'string' ? loadGeoJSON : null);
+        },
         getData: function () { return own(geojsonSources, id) ? cloneStyleValue(geojsonSources[id].data, 0) : undefined; },
         // The zoom at which a cluster splits into more than one child.
         getClusterExpansionZoom: function (clusterId, callback) {
@@ -4234,7 +4256,10 @@ export default function createEngine(microMap) {
         delete rasterSpecifications[id];
         delete rasterZoom[id];
         if (style.report) delete style.report.attributions[id];
-      } else delete geojsonSources[id];
+      } else {
+        geojsonSources[id].cancel();
+        delete geojsonSources[id];
+      }
       if (styleDocument && styleDocument.sources) delete styleDocument.sources[id];
       return api;
     }
@@ -4360,10 +4385,11 @@ export default function createEngine(microMap) {
       frame = 0;
       clearRequests();
       for (var vectorID in extraVectors) if (extraVectors[vectorID].retryTimer) root.clearTimeout(extraVectors[vectorID].retryTimer);
+      if (quality) quality.destroy();
+      clearSourceWork();
       releasePool(decoder);
       decoder = null;
-      rasterTiles.forEach(function (tile) { if (tile.image) tile.image.onload = tile.image.onerror = null; });
-      rasterTiles.clear();
+      removeRasterTiles();
       shadePreparations.clear();
       shadePreparationBytes = 0;
       heatFrames.clear();
@@ -4422,10 +4448,11 @@ export default function createEngine(microMap) {
       queryRenderedFeatures: queryRenderedFeatures,
       querySourceFeatures: querySourceFeatures,
       // Diagnostics of the renderer's current work, for tooling and tests.
+      getPixelRatio: function () { return dpr; },
       getRenderStats: function () {
         var stats = { mode: tiltHost && tiltHost.style.display !== 'none' && rendered && rendered.metrics.camera ? 'tilted' : 'flat',
           cells: 0, painted: 0, incomplete: 0, cachedTiles: tiles.count, cachedBytes: tiles.bytes, failedTiles: errors.size, pendingTiles: queue.length + active, rasterTiles: rasterTiles.size, rasterLoading: rasterLoading, meshes: meshes.size,
-          frames: renderFrames, renderMs: renderDuration, demMs: shadeSpent, groundMs: groundDuration, heatMs: heatDuration,
+          pixelRatio: dpr, worker: !!(decoder && !decoder.failed), frames: renderFrames, renderMs: renderDuration, demMs: shadeSpent, groundMs: groundDuration, heatMs: heatDuration,
           labelMs: labelDuration, maxCellMs: maxCellDuration };
         tiltCells.forEach(function (cell) {
           stats.cells++;
@@ -4558,7 +4585,7 @@ export default function createEngine(microMap) {
   vectorMap.tinyTilesStyle = basicStyle;
   vectorMap.fromTileJSON = function (map, url, options) {
     options = options || {};
-    var fetcher = options.fetch || root.fetch;
+    var fetcher = options.offline ? options.offline.fetch : options.fetch || root.fetch;
     var tileJSONBase = url;
     try {
       if (typeof root.URL === 'function' && root.location && root.location.href) {

@@ -1,5 +1,12 @@
 # microMap release history
 
+## 0.5.0
+
+- Add an opt-in IndexedDB cache for selected public map resources, with freshness and storage limits, cancellation and three retrieval modes.
+- Extend the shared tile worker to prepare GeoJSON, including URL parsing, projection, indexing and clustering. Add `setDataAsync` with atomic updates and cancellation of obsolete requests.
+- Allow adaptive canvas resolution during sustained expensive camera movement. Expose active pixel ratio and worker status in render diagnostics.
+- Minify linked bundles with Terser and preserve source maps through both build steps. Check maps for stale builds as well as JavaScript.
+
 ## 0.4.0
 
 - Index large GeoJSON sources and individual cluster levels with a compact spatial index. Keep small and wide queries linear.

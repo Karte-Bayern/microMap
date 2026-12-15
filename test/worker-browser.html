@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Worker and rendering checks</title>
+<div id="map" style="width: 256px; height: 256px"></div>
+<pre id="result">RUNNING</pre>
+<script>
+  for (const script of ['microMap', 'microMap.vector']) {
+    document.write('<script src="../lib/' + script + (location.search ? '.min' : '') + '.js"><' + '/script>');
+  }
+</script>
+<script>
+(async () => {
+  const output = document.getElementById('result');
+  const results = [];
+  function assert(value, name) {
+    if (!value) throw new Error(name);
+    results.push('PASS ' + name);
+  }
+  const frame = () => new Promise(requestAnimationFrame);
+  const post = Worker.prototype.postMessage;
+  let jobs = 0;
+  Worker.prototype.postMessage = function (message, ...args) {
+    if (message.geojson) jobs++;
+    return post.call(this, message, ...args);
+  };
+  const map = microMap(document.getElementById('map'), { tiles: false, center: [0, 0], zoom: 2 });
+  const point = id => ({ type: 'Feature', id, properties: {}, geometry: { type: 'Point', coordinates: [0, 0] } });
+  const data = { type: 'FeatureCollection', features: Array.from({ length: 600 }, (_, i) => point(i)) };
+  const layer = microMapVector(map, {
+    tiles: false, adaptiveQuality: true, maxDpr: 2,
+    fetch: async () => new Response(JSON.stringify(data)),
+    style: { version: 8, sources: { places: { type: 'geojson', data: '/places.json', cluster: true } },
+      layers: [{ id: 'dot', type: 'circle', source: 'places' }] }
+  });
+  try {
+    const palette = await (await fetch('../lib/microMap.colors.json')).json();
+    for (const [name, hex] of Object.entries(palette)) {
+      const rgba = microMapVector.evaluateExpression(['to-rgba', name]);
+      const expected = hex.match(/../g).map(channel => parseInt(channel, 16)).concat(1);
+      if (String(rgba) !== String(expected)) throw new Error('colour mismatch for ' + name);
+    }
+    assert(Object.keys(palette).length === 148, 'CSS named colours match the DOM-free palette');
+    while (!layer.areTilesLoaded()) await frame();
+    const source = layer.getSource('places');
+    assert(source.getData().features.length === 600, 'URL content parsed');
+    const cluster = layer.queryRenderedFeatures([128, 128])[0];
+    assert(cluster?.properties.point_count === 600, 'worker cluster drawn');
+    const leaves = await source.getClusterLeaves(cluster.properties.cluster_id, 3, 0);
+    assert(leaves.length === 3 && leaves[0].geometry.type === 'Point', 'cluster references survived transfer');
+    assert(await source.setDataAsync(point(7)), 'replacement published');
+    await frame();
+    assert(layer.getRenderStats().worker && jobs === 2, 'two real worker jobs, no fallback');
+    const ratio = layer.getPixelRatio();
+    assert(ratio === Math.min(2, devicePixelRatio), 'starts at requested screen resolution');
+    // Simulate expensive frames without depending on the machine's speed.
+    let tick = 0;
+    Object.defineProperty(performance, 'now', { configurable: true, value: () => (tick += 18) });
+    try {
+      for (let i = 1; i <= 3; i++) {
+        map.setCenter([i / 100, 0]);
+        await frame();
+      }
+      await frame();
+    } finally { delete performance.now; }
+    assert(layer.getPixelRatio() === Math.max(1, ratio - 0.5), 'DPR changes only after sustained expensive movement');
+    assert(layer.queryRenderedFeatures([128, 128])[0]?.id === 7, 'queries still use CSS pixels');
+    await new Promise(resolve => setTimeout(resolve, 270));
+    await frame();
+    assert(layer.getPixelRatio() === ratio && layer.getCanvas().width === 256 * ratio, 'full resolution restored after rest');
+    document.title = 'PASS worker and rendering';
+  } catch (error) {
+    results.push('FAIL ' + error.stack);
+    document.title = 'FAIL worker and rendering';
+  } finally {
+    Worker.prototype.postMessage = post;
+    map.destroy();
+    output.textContent = results.join('\n');
+  }
+})();
+</script>
+</html>

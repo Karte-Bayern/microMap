@@ -1,0 +1,60 @@
+import { prepareGeoJSON, prepareWith } from './worker.mjs';
+import { cloneStyleValue } from './style.mjs';
+import { styleError } from './expressions.mjs';
+import { root } from './util.mjs';
+
+// Keep the synchronous API for edits. URL sources and explicit asynchronous
+// replacements publish the complete projection, index and clusters at once.
+export function geoJSONSource(settings, maxFeatures, maxCoordinates, notify) {
+  const { clusterRadius, clusterMaxZoom, clusterMinPoints, clusterProperties } = settings;
+  const cluster = settings.cluster && { clusterRadius, clusterMaxZoom, clusterMinPoints, clusterProperties };
+  const entry = { settings, version: 0 };
+  let ticket;
+  function job(data, text) {
+    return { data, text, cluster, maxFeatures, maxCoordinates };
+  }
+  function cancel() {
+    if (ticket && ticket.abort) ticket.abort();
+    ticket = null;
+    entry.loading = false;
+  }
+  function publish(result, url) {
+    cancel();
+    Object.assign(entry, result);
+    entry.version++;
+    entry.url = url;
+  }
+  function snapshot(data) {
+    return cloneStyleValue(data == null ? { type: 'FeatureCollection', features: [] } : data, 0);
+  }
+  entry.set = data => publish(prepareGeoJSON(job(snapshot(data))));
+  entry.cancel = cancel;
+  entry.load = async (data, pool, fetchData) => {
+    cancel();
+    const task = ticket = root.AbortController ? new root.AbortController() : {};
+    entry.loading = true;
+    try {
+      const url = fetchData && data;
+      if (fetchData) {
+        // Defer even a synchronous network failure until listeners can subscribe.
+        await Promise.resolve();
+        if (task !== ticket) return false;
+        const response = await fetchData(url, task);
+        if (!response || response.ok === false) throw styleError('GeoJSON request failed' + (response && response.status ? ' (' + response.status + ')' : ''));
+        data = await (pool && response.text ? response.text() : response.json());
+      } else data = snapshot(data);
+      if (task !== ticket) return false;
+      const next = await prepareWith(pool, job(data, typeof data === 'string'));
+      if (task !== ticket) return false;
+      publish(next, url);
+    } catch (error) {
+      if (task !== ticket) return false;
+      cancel();
+      notify(error);
+      throw error;
+    }
+    notify();
+    return true;
+  };
+  return entry;
+}

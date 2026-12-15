@@ -60,7 +60,10 @@ Use `setStyle()`, `setTiles()`, `queryRenderedFeatures(point, options?)` and
 Style v8; strict validation is enabled by default. With `strict: false`,
 unsupported properties are skipped and reported. Bundled applications should
 supply a standalone vector script URL through `worker` for worker decoding;
-otherwise decoding falls back to the main thread.
+otherwise decoding falls back to the main thread. The vector layer also
+supports `getSource(id).setDataAsync(dataOrUrl)`, `adaptiveQuality` and
+`getRenderStats()` as described in [rendering under load](maplibre.md#rendering-under-load).
+The [optional offline module](offline.md) can be passed as `offline`.
 
 The Karte.Bayern-specific style is exported as
 `@karte.bayern/micromap/styles/karte-bayern-blue`. Its factory accepts

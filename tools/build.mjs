@@ -11,6 +11,13 @@ const packageJson = JSON.parse(await readFile(packageUrl, 'utf8'));
 const checkOnly = process.argv.includes('--check');
 const builds = [
   {
+    name: 'offline',
+    sourceUrl: new URL('../lib/microMap.offline.js', import.meta.url),
+    outputUrl: new URL('../lib/microMap.offline.min.js', import.meta.url),
+    banner: '/*! microMap.offline.js v' + packageJson.version + ' | MIT */',
+    budget: 6144
+  },
+  {
     name: 'core',
     sourceUrl: new URL('../lib/microMap.js', import.meta.url),
     outputUrl: new URL('../lib/microMap.min.js', import.meta.url),
@@ -192,7 +199,7 @@ for (const build of builds) {
   const source = await readFile(build.sourceUrl, 'utf8');
   // Extra compression on the largest standalone script keeps the transfer
   // budget intact without changing public properties or browser support.
-  const { code } = build.name === 'vector' ? await minify(source, {
+  const { code } = ['vector', 'core', 'maplibre'].includes(build.name) ? await minify(source, {
     ecma: 2018, compress: { passes: 2 }, format: { comments: false }
   }) : await transform(source, {
     minify: true,
@@ -272,7 +279,7 @@ for (const item of bundles) {
   const result = await bundle({
     entryPoints: [item.entry.pathname],
     bundle: true,
-    minify: true,
+    minify: false,
     format: item.format,
     globalName: item.globalName,
     target: 'es2018',
@@ -282,22 +289,33 @@ for (const item of bundles) {
     sourcesContent: false,
     outfile: item.outputUrl.pathname,
     write: false,
-    banner: { js: '/*! microMap.js v' + packageJson.version + ' (all-in-one) | MIT */' },
     logLevel: 'silent'
   });
   const code = result.outputFiles.find(file => !file.path.endsWith('.map'));
   const map = result.outputFiles.find(file => file.path.endsWith('.map'));
-  const text = code.text.replace(/\n?\/\/# sourceMappingURL=.*\n?$/, '\n//# sourceMappingURL=' + item.outputUrl.pathname.split('/').pop() + '.map\n');
+  // Compress the linked modules together, preserving the global IIFE name
+  // and mapping minified positions through esbuild to the original files.
+  const filename = item.outputUrl.pathname.split('/').pop();
+  const final = await minify(code.text, {
+    ecma: 2018, module: item.format === 'esm',
+    format: { comments: false, preamble: '/*! microMap.js v' + packageJson.version + ' (all-in-one) | MIT */' },
+    sourceMap: { content: map.text, filename, url: filename + '.map' }
+  });
+  const text = final.code + '\n';
+  const mapUrl = new URL(item.outputUrl.href + '.map');
   if (checkOnly) {
-    let current = null;
-    try { current = await readFile(item.outputUrl, 'utf8'); } catch {}
-    if (current !== text) {
+    let current, currentMap;
+    try {
+      current = await readFile(item.outputUrl, 'utf8');
+      currentMap = await readFile(mapUrl, 'utf8');
+    } catch {}
+    if (current !== text || currentMap !== final.map) {
       console.error(item.outputUrl.pathname.split('/').pop() + ' is out of date; run npm run build.');
       failed = true;
     }
   } else {
     await writeFile(item.outputUrl, text);
-    await writeFile(new URL(item.outputUrl.href + '.map'), map.text);
+    await writeFile(mapUrl, final.map);
   }
   report[item.name] = { minified: Buffer.byteLength(text), gzipped: gzipSync(text, { level: 9 }).length, budget: item.budget };
   if (report[item.name].gzipped >= item.budget) {

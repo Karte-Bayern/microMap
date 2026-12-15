@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>microMap · offline style checks</title>
+<style>
+  body { max-width: 62rem; margin: 3rem auto; padding: 0 1rem; font: 16px/1.5 system-ui,sans-serif; color: #172f42; }
+  pre { background: #edf2f5; padding: 1rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+  #map { width: 256px; height: 192px; }
+</style>
+<main>
+  <h1>Offline map integration</h1>
+  <p>Two independent maps open the same style. The second uses only the first map’s IndexedDB entries.</p>
+  <div id="map"></div>
+  <pre id="result" role="status">RUNNING</pre>
+</main>
+<script>
+  const minified = new URLSearchParams(location.search).has('min');
+  for (const script of ['microMap', 'microMap.vector', 'microMap.geojson', 'microMap.camera', 'microMap.compose', 'microMap.ui', 'microMap.maplibre', 'microMap.offline']) {
+    document.write('<script src="../lib/' + script + (minified ? '.min' : '') + '.js"><' + '/script>');
+  }
+</script>
+<script>
+  const name = 'map-test-' + Date.now() + '-' + Math.random();
+  const result = document.getElementById('result');
+  const checks = [];
+  function check(condition, message) {
+    if (!condition) throw new Error(message);
+    checks.push('PASS ' + message);
+    result.textContent = checks.join('\n');
+  }
+  function png(color, size) {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = size;
+    const context = canvas.getContext('2d');
+    context.fillStyle = color;
+    context.fillRect(0, 0, size, size);
+    return new Promise(resolve => canvas.toBlob(resolve));
+  }
+
+  // The single road from maplibre.test.js, encoded as a z0 MVT.
+  const road = new Uint8Array([
+    26, 50, 10, 5, 114, 111, 97, 100, 115, 18, 18, 8, 1, 18, 2, 0, 0, 24, 2, 34, 8,
+    9, 0, 128, 32, 10, 128, 64, 0, 26, 5, 99, 108, 97, 115, 115, 34, 9, 10, 7,
+    112, 114, 105, 109, 97, 114, 121, 40, 128, 32, 120, 2
+  ]);
+  const coordinates = [0, 32];
+  const style = {
+    version: 8, name: 'Offline city', sprite: 'icons', center: [0, 0], zoom: 0,
+    sources: {
+      roads: { type: 'vector', url: 'roads.json' },
+      base: { type: 'raster', url: 'base.json', tileSize: 512 },
+      places: { type: 'geojson', data: 'places.geojson' }
+    },
+    layers: [
+      { id: 'base', type: 'raster', source: 'base' },
+      { id: 'road', type: 'line', source: 'roads', 'source-layer': 'roads', paint: { 'line-width': 8, 'line-color': '#ff0000' } },
+      { id: 'place', type: 'symbol', source: 'places', layout: { 'icon-image': 'pin', 'icon-allow-overlap': true } }
+    ]
+  };
+  const resources = new Map([
+    ['style.json', style],
+    ['roads.json', { tilejson: '3.0.0', maxzoom: 0, tiles: ['roads/{z}/{x}/{y}.pbf'] }],
+    ['base.json', { tilejson: '3.0.0', maxzoom: 0, tiles: ['base/{z}/{x}/{y}.png'] }],
+    ['roads/0/0/0.pbf', road],
+    ['places.geojson', { type: 'Feature', id: 8, geometry: { type: 'Point', coordinates }, properties: { name: 'Square' } }],
+    ['icons.json', { pin: { x: 0, y: 0, width: 16, height: 16, pixelRatio: 1 } }]
+  ]);
+  const attempted = [];
+  const requests = [];
+  const nativeFetch = window.fetch;
+  async function forbidden(url) {
+    attempted.push(String(url));
+    throw new Error('Unexpected network request ' + url);
+  }
+  async function fixture(url, init) {
+    const resource = new URL(url, location.href);
+    const key = resource.pathname.slice('/fixture/'.length);
+    if (resource.origin !== location.origin || !resource.pathname.startsWith('/fixture/') ||
+        !resources.has(key) || init.credentials !== 'omit') return forbidden(url);
+    requests.push(key);
+    const value = resources.get(key);
+    return value instanceof Blob || value instanceof Uint8Array ? new Response(value) : Response.json(value);
+  }
+  async function render(offline) {
+    const label = offline ? 'Reopened offline map' : 'Initial map';
+    const cache = microMapOffline({ name, mode: offline ? 'offline-only' : 'cache-first', fetch: offline ? forbidden : fixture });
+    const kinds = new Set();
+    let map, timeout;
+    try {
+      map = new microMapGL.Map({
+        container: 'map', style: '/fixture/style.json', offline: cache,
+        attributionControl: false, worker: false, webgl: false, pixelRatio: 1,
+        transformRequest(url, kind) {
+          kinds.add(kind);
+          if (kind === 'Image') return { url: url.replace('/icon.png', '/badge.png') };
+        }
+      });
+      const failures = [];
+      map.on('error', event => failures.push(event.error?.message || String(event.error)));
+      const deadline = new Promise((_, reject) => {
+        timeout = setTimeout(() => reject(new Error(label + ' timed out. ' + failures.join(', '))), 6000);
+      });
+      const ready = Promise.all([map.once('idle'), map.once('spriteload'), map.loadImage('/fixture/icon.png')]);
+      const [, , image] = await Promise.race([ready, deadline]);
+      // Sprite decoding can finish just after the first idle event.
+      while (!map.loaded() && !failures.length) await Promise.race([new Promise(requestAnimationFrame), deadline]);
+      if (failures.length) throw new Error(failures.join(', '));
+      check(map.loaded() && map.getStyle().name === style.name, label + ' loads its style and reaches idle');
+      check(image.data.naturalWidth === 12 && image.data.naturalHeight === 12, label + ' resolves a rewritten loadImage URL');
+      check(map.hasImage('pin') && map.listImages().includes('pin'), label + ' registers the sprite sheet');
+      check(map.querySourceFeatures('places')[0]?.properties.name === 'Square', label + ' loads the GeoJSON document');
+      check(map.querySourceFeatures('roads', { sourceLayer: 'roads' })[0]?.properties.class === 'primary', label + ' decodes an MVT from TileJSON');
+      const canvas = map.getCanvas();
+      const pixels = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+      function pixel(x, y) {
+        const index = 4 * (Math.round(y) * canvas.width + Math.round(x));
+        return pixels.subarray(index, index + 4).join();
+      }
+      const point = map.project(coordinates);
+      check(pixel(32, 32) === '0,0,255,255', label + ' paints the blue raster tile');
+      check(pixel(128, 96) === '255,0,0,255', label + ' paints the red vector road');
+      check(pixel(point.x, point.y) === '0,255,0,255', label + ' paints the green sprite at the GeoJSON point');
+      check(['Style', 'Source', 'Tile', 'Image', 'SpriteImage', 'SpriteJSON'].every(kind => kinds.has(kind)),
+        label + ' runs request transforms for all resource types');
+      const stats = await cache.stats();
+      check(stats.available && !stats.errors && stats.entries === resources.size, label + ' uses all ' + resources.size + ' stored resources');
+      if (offline) {
+        check(stats.network === 0 && stats.hits >= resources.size && !stats.misses && !stats.bypassed, 'Offline replay uses only IndexedDB hits');
+        const missing = await map.loadImage('/fixture/missing.png').then(() => null, error => error);
+        check(missing?.code === 'OFFLINE_MISS' && (await cache.stats()).network === 0, 'Missing offline images fail without network access');
+      } else {
+        check([...resources.keys()].every(key => requests.includes(key)), 'Every style resource is fetched from the local fixture');
+      }
+    } finally {
+      clearTimeout(timeout);
+      map?.remove();
+      await cache.close();
+    }
+  }
+  (async () => {
+    try {
+      window.fetch = forbidden;
+      resources.set('icons.png', await png('#00ff00', 16));
+      resources.set('base/0/0/0.png', await png('#0000ff', 64));
+      resources.set('badge.png', await png('#ff00ff', 12));
+      await render(false);
+      const initialCount = requests.length;
+      await render(true);
+      check(!attempted.length && requests.length === initialCount, 'No direct fetch or network fallback occurred');
+    } catch (error) {
+      checks.push('FAIL ' + (error.stack || error.message) + '\nAttempted ' + attempted.join(', ') + '\nFetched ' + requests.join(', '));
+    } finally {
+      window.fetch = nativeFetch;
+      indexedDB.deleteDatabase('microMap.offline:' + name);
+      result.textContent = checks.join('\n');
+      document.title = (checks.some(line => line.startsWith('FAIL')) ? 'FAIL' : 'PASS') + ' microMap offline map';
+    }
+  })();
+</script>
+</html>

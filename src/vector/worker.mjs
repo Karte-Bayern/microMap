@@ -1,5 +1,15 @@
 import { newLayer, VectorFeature, decodeMVT } from './decoder.mjs';
 import { root } from './util.mjs';
+import { projectGeoJSON } from './geojson.mjs';
+import { buildIndex } from './spatial-index.mjs';
+import { clusterSource } from './clustering.mjs';
+
+export function prepareGeoJSON(job) {
+  const data = job.text ? JSON.parse(job.data) : job.data;
+  const features = projectGeoJSON(data, job.maxFeatures, job.maxCoordinates);
+  const clusters = job.cluster ? clusterSource(features, job.cluster) : null;
+  return { data, features, clusters, indexes: clusters ? {} : { '-1': buildIndex(features) } };
+}
 
 // ---- Worker decoding ------------------------------------------------------
 // A decoded tile crosses the worker boundary as its typed arrays (moved,
@@ -56,6 +66,11 @@ function unpackTile(packed) {
 function workerMessage(data) {
   data = data || {};
   try {
+    if (data.geojson) {
+      const source = prepareGeoJSON(data.geojson);
+      const index = source.indexes[-1];
+      return { message: { id: data.id, source }, transfer: index ? [index.order.buffer, index.bounds.buffer] : [] };
+    }
     var packed = packTile(decodeMVT(data.buffer, data.limits));
     return { message: { id: data.id, layers: packed.layers }, transfer: packed.transfer };
   } catch (error) {
@@ -87,7 +102,7 @@ function decoderPool(url) {
       if (data.error) job.reject(new Error(data.error));
       else {
         try {
-          job.resolve(unpackTile(data.layers));
+          job.resolve(job.geojson ? data.source : unpackTile(data.layers));
         } catch (error) {
           job.reject(error);
         }
@@ -107,7 +122,7 @@ function failPool(pool) {
   if (pool.worker) pool.worker.terminate();
   pool.jobs.forEach(function (job) {
     try {
-      job.resolve(decodeMVT(job.buffer, job.limits));
+      job.resolve(job.fallback());
     } catch (error) {
       job.reject(error);
     }
@@ -118,6 +133,7 @@ function failPool(pool) {
 function releasePool(pool) {
   if (!pool || --pool.users > 0) return;
   if (pool.worker) pool.worker.terminate();
+  pool.jobs.forEach(job => job.reject(new Error('microMap.vector: worker released')));
   pool.jobs.clear();
   decoderPools.delete(pool.url);
 }
@@ -125,15 +141,27 @@ function releasePool(pool) {
 function decodeWith(pool, buffer, options) {
   var limits = {};
   for (var i = 0; i < DECODE_LIMITS.length; i++) if (options[DECODE_LIMITS[i]] != null) limits[DECODE_LIMITS[i]] = options[DECODE_LIMITS[i]];
+  return dispatch(pool, { buffer, limits }, () => decodeMVT(buffer, limits));
+}
+
+export function prepareWith(pool, geojson) {
+  return dispatch(pool, { geojson }, () => prepareGeoJSON(geojson));
+}
+
+function dispatch(pool, payload, fallback) {
   return new Promise(function (resolve, reject) {
     if (!pool || pool.failed) {
-      resolve(decodeMVT(buffer, limits));
+      resolve(fallback());
       return;
     }
-    var id = pool.next++;
+    var id = payload.id = pool.next++;
     // The buffer is copied, not moved, so a failing worker can fall back.
-    pool.jobs.set(id, { resolve: resolve, reject: reject, buffer: buffer, limits: limits });
-    pool.worker.postMessage({ id: id, buffer: buffer, limits: limits });
+    pool.jobs.set(id, { resolve, reject, fallback, geojson: !!payload.geojson });
+    try { pool.worker.postMessage(payload); }
+    catch (error) {
+      pool.jobs.delete(id);
+      resolve(fallback());
+    }
   });
 }
 

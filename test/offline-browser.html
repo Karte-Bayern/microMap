@@ -1,0 +1,311 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>microMap · offline cache checks</title>
+<style>
+  body { margin: 3rem auto; max-width: 62rem; padding: 0 1rem; font: 16px/1.5 system-ui,sans-serif; color: #172f42; }
+  pre { background: #edf2f5; padding: 1rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+</style>
+<main>
+  <h1>Offline cache checks</h1>
+  <p>These checks use real IndexedDB transactions and synthetic responses. All data belongs to temporary test databases.</p>
+  <pre id="result" role="status">RUNNING</pre>
+</main>
+<script>
+  const minified = new URLSearchParams(location.search).has('min');
+  for (const script of ['microMap', 'microMap.raster', 'microMap.offline']) {
+    document.write('<script src="../lib/' + script + (minified ? '.min' : '') + '.js"><' + '/script>');
+  }
+</script>
+<script>
+  const result = document.getElementById('result');
+  const prefix = 'test-' + Date.now() + '-' + Math.random() + '-';
+  const databases = new Set();
+  const instances = [];
+  const lines = [];
+  function check(condition, message) {
+    if (!condition) throw new Error(message);
+    lines.push('PASS ' + message);
+    result.textContent = lines.join('\n');
+  }
+  async function errorOf(promise) {
+    try { await promise; } catch (error) { return error; }
+    throw new Error('Expected a rejected request');
+  }
+  const miss = async (cache, url) => (await errorOf(cache.fetch(url))).code === 'OFFLINE_MISS';
+  const text = async (cache, url) => (await cache.fetch(url)).text();
+  async function until(predicate, description) {
+    const deadline = performance.now() + 4000;
+    while (!predicate()) {
+      if (performance.now() > deadline) throw new Error('Timed out waiting for ' + description);
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+  }
+  function open(name, options = {}) {
+    databases.add(prefix + name);
+    const cache = microMapOffline({
+      name: prefix + name,
+      fetch: async url => new Response(new URL(url, location.href).pathname.slice(1)),
+      ...options
+    });
+    instances.push(cache);
+    return cache;
+  }
+  async function persistence() {
+    let calls = 0;
+    const first = open('tiles', { fetch: async (url, init) => {
+      calls++;
+      check(init.credentials === 'omit', 'public tile requests omit credentials');
+      return new Response(new Uint8Array([0, 1, 254, 255]), { headers: { 'Content-Type': 'image/png' } });
+    } });
+    const blob = await first.tile('/tile');
+    check(blob.type === 'image/png' && blob.size === 4, 'tile returns a binary Blob');
+    await first.close();
+    const second = open('tiles', { mode: 'offline-only', fetch() { calls++; throw new Error('Unexpected network request'); } });
+    const bytes = new Uint8Array(await (await second.tile('/tile#fragment')).arrayBuffer());
+    check(bytes.join() === '0,1,254,255', 'binary tile survives closing and reopening the database');
+    check(await miss(second, '/missing') && await miss(second, '/excluded?q=1') && calls === 1, 'offline-only never contacts a server');
+    check(await second.delete('/tile') && !await second.delete('/tile') && await miss(second, '/tile'), 'delete reports whether a tile existed');
+  }
+  async function policies() {
+    let count = 0;
+    const cache = open('policies', { fetch: async () => {
+      count++;
+      if (count === 3) throw new TypeError('simulated outage');
+      if (count === 4) return new Response('', { status: 503 });
+      return new Response(String(count));
+    } });
+    check(await text(cache, '/style') === '1' && await text(cache, '/style') === '1', 'cache-first reuses a stored response');
+    cache.setMode('network-first');
+    check(await text(cache, '/style') === '2', 'network-first replaces a cached response');
+    check(await text(cache, '/style') === '2' && await text(cache, '/style') === '2', 'a network failure or HTTP 503 can use a fresh fallback');
+    const before = await cache.stats();
+    check(before.bytes === 1 && before.entries === 1 && before.writes === 2, 'replacement updates byte and entry totals');
+    const expiring = open('expires', { maxAge: 15 });
+    await expiring.fetch('/small');
+    await new Promise(resolve => setTimeout(resolve, 40));
+    check(await miss(expiring.setMode('offline-only'), '/small') && (await expiring.stats()).expired === 1, 'expired responses are removed on lookup');
+    const filtered = open('filtered', { fetch: async url => {
+      const path = new URL(url, location.href).pathname;
+      return new Response('ok', { headers: { 'cache-control': path === '/private' ? 'private' : path === '/volatile' ? 'no-store' : path === '/expired' ? 'max-age=0' : 'public' } });
+    } });
+    for (const url of ['/private', '/volatile', '/expired', '/query?x=1', 'https://other.invalid/example']) await filtered.fetch(url);
+    await filtered.fetch('/headers', { headers: { authorization: 'Bearer fixture' } });
+    await filtered.fetch('/cookies', { credentials: 'include' });
+    await filtered.fetch('/range', { headers: { Range: 'bytes=0-4' } });
+    await filtered.fetch('/write', { method: 'POST' });
+    check((await filtered.stats()).entries === 0, 'private, unselected, partial, authenticated and non-GET requests are excluded');
+    const selected = open('selected', { origins: ['https://tiles.invalid'], allow: url => url.pathname === '/public' });
+    await selected.fetch('https://tiles.invalid/public?v=1');
+    await selected.fetch('https://tiles.invalid/other');
+    await selected.fetch('/public');
+    check((await selected.stats()).entries === 1 && await text(selected.setMode('offline-only'), 'https://tiles.invalid/public?v=1') === 'public', 'explicit origins and path filters select a single public request');
+  }
+  async function bounds() {
+    const cache = open('bounds', { maxEntries: 2, maxBytes: 6 });
+    await cache.fetch('/one');
+    await cache.fetch('/two');
+    await cache.fetch('/one');
+    await cache.fetch('/x');
+    check(await miss(cache.setMode('offline-only'), '/two') && await text(cache, '/one') === 'one', 'a hit refreshes LRU order');
+    await cache.setMode('cache-first').fetch('/abcde');
+    const bounded = await cache.stats();
+    check(bounded.bytes === 5 && bounded.entries === 1 && bounded.evictions === 3, 'byte pressure evicts multiple old entries');
+    check(await text(cache, '/oversize') === 'oversize' && (await cache.stats()).bytes === 5, 'oversize responses stay usable without evicting good data');
+    check(await cache.clear() && (await cache.stats()).entries === 0, 'clear removes contents and resets accounting');
+    const errors = [];
+    const quota = open('quota', { onError: error => errors.push(error.name) });
+    await quota.fetch('/kept');
+    // Fail one payload write inside a real transaction without filling the disk.
+    const put = IDBObjectStore.prototype.put;
+    let value;
+    try {
+      IDBObjectStore.prototype.put = function (...args) {
+        if (this.name === 'bodies') throw new DOMException('Test quota', 'QuotaExceededError');
+        return put.apply(this, args);
+      };
+      value = await text(quota, '/new');
+    } finally { IDBObjectStore.prototype.put = put; }
+    const info = await quota.stats();
+    check(value === 'new' && errors[0] === 'QuotaExceededError' && info.entries === 1 && info.bytes === 4, 'quota failures preserve the response and roll back all writes');
+    check(await text(quota.setMode('offline-only'), '/kept') === 'kept' && await miss(quota, '/new'), 'the cache remains readable after a failed transaction');
+  }
+  async function concurrency() {
+    let calls = 0;
+    let release;
+    const cache = open('concurrent', { fetch: async () => {
+      calls++;
+      return new Promise(resolve => { release = () => resolve(new Response('shared')); });
+    } });
+    const abort = new AbortController();
+    const one = errorOf(cache.fetch('/shared', { signal: abort.signal }));
+    const two = text(cache, '/shared');
+    const three = text(cache, '/shared');
+    abort.abort();
+    const deadline = Date.now() + 2000;
+    while (!release && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 5));
+    if (!release) throw new Error('Shared request did not start');
+    release();
+    check((await one).name === 'AbortError' && await two === 'shared' && await three === 'shared' && calls === 1, 'consumers share one fetch with independent cancellation and bodies');
+    let sent;
+    const started = new Promise(resolve => { sent = resolve; });
+    const last = open('abort', { fetch: (url, init) => new Promise((resolve, reject) => {
+      sent(init.signal);
+      init.signal.addEventListener('abort', () => reject(init.signal.reason));
+    }) });
+    const stop = new AbortController();
+    const cancelled = errorOf(last.fetch('/stop', { signal: stop.signal }));
+    const signal = await started;
+    stop.abort();
+    check(signal.aborted && (await cancelled).name === 'AbortError' && (await last.stats()).entries === 0, 'the final cancellation aborts the underlying request');
+    const a = open('tabs', { maxEntries: 4 });
+    const b = open('tabs', { maxEntries: 4 });
+    await Promise.all(Array.from({ length: 10 }, (_, i) => (i % 2 ? a : b).fetch('/key' + i)));
+    const totals = await b.stats();
+    check(totals.entries === 4 && totals.bytes === 16, 'two database connections maintain one atomic budget');
+    let finish;
+    const late = open('late', { mode: 'network-first', fetch: () => new Promise(resolve => { finish = resolve; }) });
+    const pending = late.fetch('/old');
+    await late.clear();
+    finish(new Response('old'));
+    await pending;
+    check((await late.stats()).entries === 0, 'clear prevents an earlier pending fetch from repopulating the cache');
+  }
+  async function images(png) {
+    const cache = open('images', { fetch: async url => new Response(url.endsWith('/broken') ? 'broken' : png) });
+    const release = URL.revokeObjectURL;
+    const revoked = [];
+    URL.revokeObjectURL = url => { revoked.push(url); release.call(URL, url); };
+    try {
+      const image = new Image();
+      const load = url => new Promise(resolve => {
+        image.onload = image.onerror = resolve;
+        cache.image(image, url);
+      });
+      check((await load('/png')).type === 'load' && image.naturalWidth === 16 && revoked[0] === image.src, 'decoded images release their object URLs');
+      check((await load('/broken')).type === 'error' && revoked[1] === image.src, 'decode failures release their object URLs');
+      cache.setMode('offline-only');
+      check((await load('/unknown')).error.code === 'OFFLINE_MISS' && revoked.length === 2, 'cache errors reach the image error handler');
+      let completed = 0;
+      image.onload = image.onerror = () => completed++;
+      const abort = new AbortController();
+      const cancel = cache.image(image, '/png', { signal: abort.signal });
+      abort.abort();
+      cancel();
+      await cache.stats();
+      check(completed === 0 && revoked.length === 2, 'cancelling a pending lookup is silent and idempotent');
+      // Stop after src assignment but before the browser decodes the image.
+      const deferred = new EventTarget();
+      deferred.removeAttribute = () => { deferred.src = ''; };
+      const releasePending = cache.image(deferred, '/png');
+      await until(() => deferred.src, 'temporary image URL');
+      const url = deferred.src;
+      releasePending();
+      releasePending();
+      check(!deferred.src && revoked.length === 3 && revoked[2] === url, 'cancelling an assigned URL releases it exactly once');
+    } finally { URL.revokeObjectURL = release; }
+  }
+  async function integration(png) {
+    const host = document.createElement('div');
+    host.style.cssText = 'position:absolute;left:-500px;width:64px;height:64px';
+    document.body.appendChild(host);
+    const requests = [];
+    const pending = [];
+    const cache = open('map', { fetch: async (url, init) => {
+      requests.push(url);
+      if (url.includes('/slow/')) {
+        pending.push(init.signal);
+        return new Promise((resolve, reject) => init.signal.addEventListener('abort', () => reject(init.signal.reason)));
+      }
+      return new Response(png);
+    } });
+    const options = { center: [45, 25], zoom: 2, tileBuffer: 0, tiles: '/tiles/{z}/{x}/{y}', offline: cache };
+    let map;
+    try {
+      map = microMap(host, options);
+      await map.whenIdle();
+      const visible = host.querySelector('img');
+      check(visible && visible.naturalWidth === 16 && requests.length === 1, 'core displays anonymous tiles fetched through the cache');
+      let preloads = 0;
+      map.on('tilepreload', () => preloads++);
+      map.setPreload({ around: 1, maxTiles: 2, delay: 0 });
+      await until(() => preloads === 2, 'preload requests');
+      check((await cache.stats()).entries === 3, 'core preloads are persisted through the same cache');
+      map.destroy();
+      cache.setMode('offline-only');
+      map = microMap(host, options);
+      await map.whenIdle();
+      check(host.querySelector('img').naturalWidth === 16 && requests.length === 3, 'a new core map displays cached tiles offline');
+      map.setTiles(false);
+      const raster = microMapRaster(map, { offline: cache });
+      let url;
+      raster.on('tileload', event => { url = event.url; });
+      raster.addSource('layer', { tiles: options.tiles }).addLayer({ id: 'layer', type: 'raster', source: 'layer' });
+      const pixels = raster.getCanvas().getContext('2d');
+      await until(() => url && pixels.getImageData(32, 32, 1, 1).data[3], 'raster canvas');
+      check(url.startsWith('/tiles/') && requests.length === 3, 'raster renderer draws a cached image and reports the original URL');
+      cache.setMode('cache-first');
+      raster.getSource('layer').setTiles('/slow/raster/{z}/{x}/{y}');
+      await until(() => pending.length, 'raster fetch');
+      raster.removeLayer('layer').removeSource('layer');
+      check(pending.every(signal => signal.aborted), 'source removal aborts pending raster images');
+      raster.destroy();
+      pending.length = 0;
+      map.setTiles('/slow/core/{z}/{x}/{y}').setPreload({ around: 1, maxTiles: 2, delay: 0 });
+      await until(() => pending.length === 3, 'pending core tiles and preloads');
+      map.setTiles(false);
+      check(pending.every(signal => signal.aborted), 'changing the core source aborts visible and preloaded images');
+      pending.length = 0;
+      map.setTiles('/slow/again/{z}/{x}/{y}');
+      await until(() => pending.length === 3, 'new core tiles and preloads');
+      map.destroy();
+      check(pending.every(signal => signal.aborted), 'destroy aborts visible and preloaded images');
+    } finally {
+      if (map) map.destroy();
+      host.remove();
+    }
+  }
+  async function unavailable() {
+    const previous = Object.getOwnPropertyDescriptor(window, 'indexedDB');
+    let calls = 0;
+    try {
+      Object.defineProperty(window, 'indexedDB', { configurable: true, get() { throw new DOMException('Denied', 'SecurityError'); } });
+      const cache = open('denied', { fetch: async () => { calls++; return new Response('online'); } });
+      const value = await text(cache, '/data');
+      const info = await cache.stats();
+      check(value === 'online' && !info.available && info.lastError.name === 'SecurityError', 'storage denial is reported without losing network responses');
+      check(await miss(cache.setMode('offline-only'), '/data') && calls === 1, 'storage denial cannot trigger network access in offline-only mode');
+    } finally {
+      if (previous) Object.defineProperty(window, 'indexedDB', previous);
+      else delete window.indexedDB;
+    }
+    const cache = open('closed', { mode: 'network-first', fetch: () => new Promise(() => {}) });
+    const pending = errorOf(cache.fetch('/request'));
+    await cache.close();
+    check((await pending).name === 'AbortError' && (await errorOf(cache.fetch('/request'))).code === 'CLOSED', 'close cancels active cache jobs and prevents reuse');
+  }
+  (async () => {
+    try {
+      await persistence();
+      await policies();
+      await bounds();
+      await concurrency();
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 16;
+      canvas.getContext('2d').fillRect(0, 0, 16, 16);
+      const png = await new Promise(resolve => canvas.toBlob(resolve));
+      await images(png);
+      await integration(png);
+      await unavailable();
+    } catch (error) {
+      lines.push('FAIL ' + (error.stack || error.message));
+    } finally {
+      await Promise.all(instances.map(instance => instance.close()));
+      for (const name of databases) indexedDB.deleteDatabase('microMap.offline:' + name);
+      result.textContent = lines.join('\n');
+      document.title = (lines.some(line => line.startsWith('FAIL')) ? 'FAIL' : 'PASS') + ' microMap offline cache';
+    }
+  })();
+</script>
+</html>

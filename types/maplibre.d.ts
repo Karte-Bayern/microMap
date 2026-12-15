@@ -2,6 +2,7 @@
 // shaped API. Signatures follow MapLibre's where microMap implements them;
 // unsupported features (terrain, globe) are accepted and ignored.
 
+import offline = require('./offline');
 import microMap = require('./micromap');
 
 declare namespace maplibre {
@@ -97,7 +98,32 @@ declare namespace maplibre {
   type RequestTransformFunction = (url: string, resourceType: 'Style' | 'Source' | 'Tile' | 'SpriteImage' | 'SpriteJSON' | 'Glyphs' | 'Image' | string) =>
     string | { url: string; headers?: Record<string, string>; credentials?: 'same-origin' | 'include' | 'omit' } | undefined | null;
 
+  interface RenderStats {
+    mode: 'flat' | 'tilted';
+    cells: number;
+    painted: number;
+    incomplete: number;
+    cachedTiles: number;
+    cachedBytes: number;
+    failedTiles: number;
+    pendingTiles: number;
+    rasterTiles: number;
+    rasterLoading: number;
+    meshes: number;
+    pixelRatio: number;
+    worker: boolean;
+    frames: number;
+    renderMs: number;
+    demMs: number;
+    groundMs: number;
+    heatMs: number;
+    labelMs: number;
+    maxCellMs: number;
+  }
+
   interface MapOptions {
+    offline?: offline.Cache;
+    adaptiveQuality?: boolean | { targetFrameMs?: number };
     container: string | HTMLElement;
     style?: string | StyleSpecification;
     center?: LngLatLike;
@@ -210,7 +236,7 @@ declare namespace maplibre {
     areTilesLoaded(): boolean;
     isSourceLoaded(id: string): boolean;
     addSource(id: string, source: SourceSpecification): this;
-    getSource(id: string): ({ setData?(data: GeoJSON): unknown; [key: string]: unknown }) | undefined;
+    getSource(id: string): ({ setData?(data: GeoJSON | string | null): unknown; setDataAsync?(data: GeoJSON | string | null): Promise<boolean>; [key: string]: unknown }) | undefined;
     removeSource(id: string): this;
     addLayer(layer: LayerSpecification, beforeId?: string): this;
     getLayer(id: string): LayerSpecification | undefined;
@@ -298,6 +324,7 @@ declare namespace maplibre {
     removeControl(control: IControl): this;
     hasControl(control: IControl): boolean;
     getPixelRatio(): number;
+    getRenderStats(): RenderStats;
     /** The underlying microMap core. */
     getMap(): microMap.MicroMap;
     remove(): void;

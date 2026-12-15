@@ -1,6 +1,6 @@
 {
   "name": "@karte.bayern/micromap",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "The open-source map engine of Karte.Bayern: lightweight, dependency-free web maps with a MapLibre-shaped API, vector and raster rendering, GeoJSON and UI modules.",
   "main": "lib/microMap.js",
   "browser": "lib/microMap.js",
@@ -106,7 +106,19 @@
     "./microMap.maplibre.min.js": "./lib/microMap.maplibre.min.js",
     "./dist/micromap.min.js": "./dist/micromap.min.js",
     "./dist/micromap.mjs": "./dist/micromap.mjs",
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./offline": {
+      "types": "./types/offline.d.ts",
+      "default": "./lib/microMap.offline.js"
+    },
+    "./microMap.offline.js": {
+      "types": "./types/offline.d.ts",
+      "default": "./lib/microMap.offline.js"
+    },
+    "./microMap.offline.min.js": {
+      "types": "./types/offline.d.ts",
+      "default": "./lib/microMap.offline.min.js"
+    }
   },
   "files": [
     "lib",
@@ -119,7 +131,8 @@
     "docs/maplibre.md",
     "docs/benchmarks.md",
     "CHANGELOG.md",
-    "LICENSE"
+    "LICENSE",
+    "docs/offline.md"
   ],
   "scripts": {
     "build": "node tools/build.mjs",

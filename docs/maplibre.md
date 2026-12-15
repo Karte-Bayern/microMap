@@ -58,8 +58,37 @@ CSS with `micromap-` class names.
   `NavigationControl`, `ScaleControl`, `GeolocateControl`,
   `AttributionControl`, `FullscreenControl`, custom `IControl`s.
 - **Globals**: `addProtocol`/`removeProtocol` (e.g. for PMTiles loaders),
-  `LngLat`, `LngLatBounds`, `getVersion`. `setWorkerUrl`, `setRTLTextPlugin`
-  and similar are accepted as no-ops.
+  `LngLat`, `LngLatBounds`, `getVersion`, `setWorkerUrl`, `getWorkerUrl`.
+  `setRTLTextPlugin` is accepted but does not load a plugin.
+
+## Rendering under load
+
+The following microMap options can be used independently.
+
+- Pass an [offline cache](offline.md) as `offline` to store selected public
+  requests in IndexedDB. Configure a custom network fetcher on the cache.
+  Custom protocol handlers remain responsible for their own network access.
+- Set `adaptiveQuality: true` to reduce the canvas pixel ratio by 0.5 after
+  three consecutive moving frames over 16 ms. The minimum ratio is 1.
+  The renderer restores the requested resolution after 220 ms without
+  movement. Use `{ targetFrameMs: 24 }` to adjust the threshold (1–100 ms).
+  This is off by default. Picking and layout use CSS pixels throughout.
+- A classic standalone script can start a shared worker from its own URL.
+  When using ES modules or a bundler, serve the matching standalone
+  `microMap.vector.min.js` on your origin and pass its URL as `workerUrl`.
+  `setWorkerUrl(url)` sets the default for subsequently created maps.
+  `worker: false` disables the worker. If startup fails, the main thread
+  takes over. Check `map.getRenderStats()` for `worker`, `renderMs` and
+  `pixelRatio`.
+
+The worker decodes MVT and prepares GeoJSON from URLs, including JSON
+parsing, projection, indexing and clustering. Inline style data and
+`source.setData(object)` remain synchronous. For a large replacement,
+use `await source.setDataAsync(objectOrUrl)`. The previous snapshot
+remains visible until processing succeeds. The promise resolves to
+`true` for a published update or `false` if a newer request, a source
+removal or map destruction superseded the update. A load or validation
+error rejects the promise. Object inputs require a copy on the main thread.
 
 ## Style specification
 

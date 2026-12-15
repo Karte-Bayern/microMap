@@ -188,3 +188,93 @@ test('falls back to main-thread decoding when the worker fails or is blocked', a
   inline.layer.destroy();
   inline.map.destroy();
 });
+
+const point = id => ({ type: 'Feature', id, properties: { label: 'Point ' + id },
+  geometry: { type: 'Point', coordinates: [0, 0] } });
+function geoLayer(worker, options = {}) {
+  const map = microMap(new FakeElement(), { tiles: false, center: [0, 0], zoom: 0 });
+  const layer = microMapVector(map, { tiles: false, worker, ...options,
+    style: { version: 8, sources: { places: { type: 'geojson', data: point(0) } },
+      layers: [{ id: 'dot', type: 'circle', source: 'places' }] } });
+  return { map, layer, source: layer.getSource('places') };
+}
+
+test('setDataAsync publishes one complete snapshot, superseded work never wins', async t => {
+  const { map, layer, source } = geoLayer('/updates.js');
+  t.after(() => map.destroy());
+  const worker = FakeWorker.created.at(-1);
+  const old = source.setDataAsync(point(1));
+  const next = point(2);
+  const newest = source.setDataAsync(next);
+  next.properties.label = 'edited';
+  assert.equal(layer.areTilesLoaded(), false);
+  assert.equal(source.getData().id, 0);
+  assert.equal(await newest, true);
+  assert.equal(await old, false);
+  assert.equal(source.getData().properties.label, 'Point 2');
+  assert.equal(layer.querySourceFeatures('places')[0].id, 2);
+  assert.equal(worker.posted, 2);
+  const replaced = source.setDataAsync(point(3));
+  source.setData(point(4));
+  assert.equal(await replaced, false);
+  assert.equal(source.getData().id, 4);
+  const cancelled = source.setDataAsync(point(5));
+  layer.destroy();
+  assert.equal(await cancelled, false);
+  assert.equal(worker.terminated, true);
+});
+
+test('URL loads can be aborted, failed worker parsing keeps the last good source', async t => {
+  let signal;
+  const { map, layer, source } = geoLayer('/fetch.js', { fetch(url, init) {
+    if (url === '/bad') return new Response('{');
+    if (url === '/data') return new Response(JSON.stringify(point(11)));
+    signal = init.signal;
+    return new Promise((resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason)));
+  } });
+  t.after(() => map.destroy());
+  const errors = [];
+  layer.on('sourceerror', e => errors.push(e.error));
+  const first = source.setDataAsync('/old');
+  await Promise.resolve();
+  const second = source.setDataAsync('/data');
+  assert.equal(signal.aborted, true);
+  assert.equal(await first, false);
+  assert.equal(await second, true);
+  assert.deepEqual(source.getData(), point(11));
+  await assert.rejects(source.setDataAsync('/bad'));
+  assert.equal(errors.length, 1);
+  assert.equal(source.getData().id, 11);
+  assert.equal(await source.setDataAsync(null), true);
+  assert.deepEqual(source.getData().features, []);
+});
+
+test('the worker transfers a spatial index and accepts clustered inputs', () => {
+  const features = Array.from({ length: 600 }, (_, i) => point(i));
+  const data = JSON.stringify({ type: 'FeatureCollection', features });
+  const geojson = { text: true, data, maxFeatures: 1000, maxCoordinates: 1000 };
+  const indexed = microMapVector.workerMessage({ id: 8, geojson });
+  assert.equal(indexed.transfer.length, 2);
+  const result = structuredClone(indexed.message, { transfer: indexed.transfer });
+  assert.equal(result.source.indexes[-1].order.length, 600);
+  assert.equal(indexed.transfer[0].byteLength, 0);
+  const clustered = microMapVector.workerMessage({ id: 9, geojson: { ...geojson, cluster: { clusterMaxZoom: 2 } } });
+  assert.equal(clustered.message.source.clusters.levels[0].length, 1);
+  assert.doesNotThrow(() => structuredClone(clustered.message));
+});
+
+test('GeoJSON stays isolated when a worker crashes, is disabled or is blocked', async t => {
+  t.after(() => { FakeWorker.crash = FakeWorker.blocked = false; });
+  for (const mode of ['crash', 'blocked', 'disabled']) {
+    FakeWorker.crash = mode === 'crash';
+    FakeWorker.blocked = mode === 'blocked';
+    const { map, layer, source } = geoLayer(mode !== 'disabled' && '/' + mode);
+    t.after(() => map.destroy());
+    const input = point(9);
+    const task = source.setDataAsync(input);
+    input.geometry.coordinates[0] = 45;
+    assert.equal(await task, true);
+    assert.deepEqual(source.getData(), point(9));
+    assert.equal(layer.getRenderStats().worker, false);
+  }
+});

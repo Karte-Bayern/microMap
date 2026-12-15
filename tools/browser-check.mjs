@@ -14,6 +14,12 @@ const pages = [
   'test/consumer-browser.html?min=1',
   'test/terrain-browser.html',
   'test/terrain-browser.html?min=1',
+  'test/offline-browser.html',
+  'test/offline-browser.html?min=1',
+  'test/offline-map-browser.html',
+  'test/offline-map-browser.html?min=1',
+  'test/worker-browser.html',
+  'test/worker-browser.html?min=1',
   benchmark
 ];
 const origin = 'http://localhost';
@@ -26,7 +32,7 @@ const report = {
 };
 
 async function check(browser, path) {
-  const deviceScaleFactor = path.startsWith('test/consumer-browser') ? 2 : 1;
+  const deviceScaleFactor = /^test\/(consumer|worker)-browser/.test(path) ? 2 : 1;
   const page = await browser.newPage({ viewport: report.viewport, deviceScaleFactor, serviceWorkers: 'block' });
   const errors = [];
   const result = { path, deviceScaleFactor, errors };

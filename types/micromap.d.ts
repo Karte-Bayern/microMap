@@ -1,6 +1,8 @@
 // Type declarations for @karte.bayern/micromap (core).
 // Coordinates are [longitude, latitude]; pixels are [x, y] in the container.
 
+import offline = require('./offline');
+
 declare namespace microMap {
   type LonLat = [number, number];
   type Point = [number, number];
@@ -46,6 +48,8 @@ declare namespace microMap {
   interface MapOptions {
     /** Raster template, function, or false for a vector/overlay-only map. */
     tiles: TileTemplate | false;
+    /** Optional persistent cache for visible and preloaded raster images. */
+    offline?: offline.Cache;
     /** Tile-row direction; TMS counts rows from the south (default xyz). */
     scheme?: 'xyz' | 'tms';
     center?: LonLat;
