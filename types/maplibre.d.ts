@@ -130,6 +130,10 @@ declare namespace maplibre {
     pixelRatio?: number;
     /** URL of a standalone microMap.vector.js or micromap.min.js for worker decoding. */
     workerUrl?: string;
+    /** Maximum cached vector tile payload in bytes, excluding the visible working set. */
+    maxCacheBytes?: number;
+    /** Maximum retained vector tiles. Visible tiles are always protected. */
+    maxCacheTiles?: number;
     worker?: boolean;
     /** Use WebGL for 3D buildings when available (default true). */
     webgl?: boolean;

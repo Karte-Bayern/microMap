@@ -42,7 +42,7 @@ See [modules](modules.md).
 | `minZoom`, `maxZoom` | `0`, `19` | Camera zoom limits |
 | `tileSize` | `256` | Tile size in CSS pixels |
 | `bearing`, `pitch` | `0`, `0` | Bearing and perspective tilt in degrees |
-| `maxPitch` | `60` | Steepest allowed tilt, at most 85° |
+| `minPitch`, `maxPitch` | `0`, `60` | Lower and upper tilt limits, within 0–85° |
 | `sky` | defaults | `{ skyColor, horizonColor, fogColor, fogBlend }` above the horizon of steep views; `false` disables it |
 | `maxBounds` | none | Bounds constraining the map center |
 | `zoomSnap` | `0` | Zoom step; zero allows continuous zoom |
@@ -71,7 +71,7 @@ the source; omitting `scheme` on a replacement defaults to `xyz`.
 | --- | --- |
 | `setView(center, zoom?)`, `setCenter(center)`, `setZoom(zoom)` | Move the camera |
 | `setBearing(degrees)`, `setPitch(degrees)` | Rotate or tilt |
-| `setMinZoom(z)`, `setMaxZoom(z)`, `setMaxPitch(degrees)` | Change camera limits at runtime |
+| `setMinZoom(z)`, `setMaxZoom(z)`, `setMinPitch(degrees)`, `setMaxPitch(degrees)` | Change camera limits at runtime |
 | `setSky(options \| false)`, `getSky()` | Sky and fog of tilted views |
 | `getCamera()` | The perspective camera: `project(dx, dy, dz)`, `unproject(x, y)`, `unprojectAt(x, y, dz)`, `cover(options)` in raw map pixels |
 | `fitBounds(bounds, padding?)` | Fit an extent; use the camera add-on for detailed fitting options |

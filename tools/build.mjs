@@ -2,6 +2,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { gzipSync } from 'node:zlib';
 import { Script } from 'node:vm';
 import { build as bundle, transform } from 'esbuild';
+import { minify } from 'terser';
 import { mkdir } from 'node:fs/promises';
 
 const packageUrl = new URL('../package.json', import.meta.url);
@@ -181,7 +182,11 @@ const report = {};
 let failed = false;
 for (const build of builds) {
   const source = await readFile(build.sourceUrl, 'utf8');
-  const { code } = await transform(source, {
+  // Extra compression on the largest standalone script keeps the transfer
+  // budget intact without changing public properties or browser support.
+  const { code } = build.name === 'vector' ? await minify(source, {
+    ecma: 2018, compress: { passes: 2 }, format: { comments: false }
+  }) : await transform(source, {
     minify: true,
     target: 'es2018',
     legalComments: 'none'

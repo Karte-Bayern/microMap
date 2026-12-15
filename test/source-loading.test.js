@@ -145,3 +145,62 @@ test('replaced GeoJSON and removed DEM sources do not retain old pending request
     assert.equal(dem.layer.getRenderStats().rasterTiles, 0, 'removed metadata cannot start tiles');
   } finally { geo.layer.destroy(); dem.layer.destroy(); }
 });
+
+function cacheScene(status, limit) {
+  const container = element('div');
+  container.clientWidth = container.clientHeight = 512;
+  let center = [0, 0], requests = 0;
+  const map = {
+    getContainer: () => container, getZoom: () => 12,
+    unproject: () => center.slice(),
+    on() { return this; }, off() { return this; },
+    getCameraState: () => ({ center, zoom: 12, worldSize: 512 * 4096, pitch: 0, bearing: 0 })
+  };
+  const layer = vector(map, {
+    tiles: status ? '/{z}/{x}/{y}.mvt' : false, tileBuffer: 0,
+    maxCacheBytes: 1024, maxCacheTiles: limit,
+    style: { version: 8, sources: { markers: { type: 'geojson', data: point } },
+      layers: [{ id: 'dot', type: 'circle', source: 'markers' }] },
+    fetch: async () => { requests++; return { status, ok: status === 200, arrayBuffer: async () => new ArrayBuffer(0) }; }
+  });
+  return { layer, requests: () => requests, pan(lng) { center = [lng, 0]; layer.redraw(); } };
+}
+
+test('GeoJSON carrier tiles are released immediately after leaving the view', async () => {
+  const { layer, pan } = cacheScene();
+  try {
+    for (let i = 0; i < 50; i++) {
+      pan(i);
+      await loaded(layer);
+      assert.equal(layer.getRenderStats().cachedTiles, 4);
+    }
+    pan(0);
+    await loaded(layer);
+    assert.equal(layer.queryRenderedFeatures([256, 256]).length, 1);
+    assert.equal(layer.getRenderStats().cachedBytes, 0);
+  } finally { layer.destroy(); }
+});
+
+for (const status of [200, 404, 403]) {
+  test('bounded empty tiles and errors preserve visible requests and re-fetch evicted views (' + status + ')', async () => {
+    const { layer, requests, pan } = cacheScene(status, 2);
+    try {
+      for (const [step, lon] of [0, 15, 0].entries()) {
+        const before = layer.getRenderStats().frames;
+        pan(lon);
+        const deadline = Date.now() + 2000;
+        while ((layer.getRenderStats().frames <= before || layer.getRenderStats().pendingTiles) && Date.now() < deadline) await wait(5);
+        // 403 remains unavailable. Redrawing must still respect its negative cache.
+        pan(lon);
+        await wait(45);
+        const stats = layer.getRenderStats();
+        assert.equal(stats.cachedTiles, status === 403 ? 0 : 4);
+        assert.equal(stats.failedTiles, status === 403 ? 4 : 0);
+        assert.equal(requests(), 4 * (step + 1));
+      }
+      layer.setTiles(false);
+      assert.equal(layer.getRenderStats().failedTiles, 0);
+      assert.equal(layer.getRenderStats().cachedTiles, 0);
+    } finally { layer.destroy(); }
+  });
+}

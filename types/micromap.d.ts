@@ -57,6 +57,8 @@ declare namespace microMap {
     bearing?: number;
     /** Perspective tilt in degrees, up to maxPitch. */
     pitch?: number;
+    /** Default 0, capped at maxPitch. */
+    minPitch?: number;
     /** Default 60, at most 85. */
     maxPitch?: number;
     maxBounds?: BoundsLike;
@@ -102,6 +104,7 @@ declare namespace microMap {
     height: number;
     tileSize: number;
     worldSize: number;
+    minPitch: number;
     maxPitch: number;
     fov: number;
     cameraDistance: number;
@@ -233,6 +236,8 @@ declare namespace microMap {
     setMaxZoom(zoom?: number | null): this;
     getMinZoom(): number;
     getMaxZoom(): number;
+    setMinPitch(pitch?: number | null): this;
+    getMinPitch(): number;
     setMaxPitch(pitch?: number | null): this;
     getMaxPitch(): number;
     setSky(sky: SkyOptions | false): this;

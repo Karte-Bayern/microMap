@@ -270,6 +270,47 @@ test('MapLibre zoom levels: a 512px world, and project/unproject with LngLat obj
   map.remove();
 });
 
+test('transformStyle receives the last applied style including edits during overlapping requests', async () => {
+  const initial = { version: 8, name: 'first', sources: {}, layers: [{ id: 'bg', type: 'background' }] };
+  const { map } = createMap({ style: initial, fetch: () => new Promise(() => {}) });
+  try {
+    await map.once('load');
+    map.setPaintProperty('bg', 'background-color', '#c00');
+    map.setStyle('/superseded.json');
+    let previous;
+    map.setStyle({ version: 8, name: 'last', sources: {}, layers: [] }, {
+      transformStyle(before, next) {
+        previous = before;
+        if (before) next.layers.push(before.layers[0]);
+        return next;
+      }
+    });
+    await map.once('style.load');
+    assert.equal(previous.name, 'first');
+    assert.equal(map.getStyle().name, 'last');
+    assert.equal(map.getPaintProperty('bg', 'background-color'), '#c00');
+    assert.equal(initial.layers[0].paint, undefined);
+  } finally { map.remove(); }
+});
+
+test('minPitch constrains style defaults, direct changes, animations and camera resets', async () => {
+  const { map } = createMap({ minPitch: 30, style: { version: 8, pitch: 5, sources: {}, layers: [] } });
+  try {
+    assert.equal(map.getPitch(), 30);
+    await map.once('load');
+    assert.equal(map.getPitch(), 30);
+    map.setMinPitch(35).setPitch(2);
+    assert.equal(map.getPitch(), 35);
+    map.setPitch(45).easeTo({ pitch: 0, duration: 0 });
+    assert.equal(map.getPitch(), 35);
+    map.setPitch(40).resetNorthPitch({ duration: 0 });
+    assert.equal(map.getPitch(), 35);
+    map.setMinPitch(null).jumpTo({ pitch: 5 });
+    assert.equal(map.getMinPitch(), 0);
+    assert.equal(map.getPitch(), 5);
+  } finally { map.remove(); }
+});
+
 test('URL GeoJSON updates resume idle after their data arrives', async () => {
   let resolveData;
   const pending = new Promise(resolve => { resolveData = resolve; });
@@ -280,9 +321,13 @@ test('URL GeoJSON updates resume idle after their data arrives', async () => {
   });
   try {
     await map.once('idle');
+    assert.equal(map.isSourceLoaded('missing'), false);
+    map.addSource('ready', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
     let idles = 0;
     map.on('idle', () => idles++);
     map.getSource('points').setData('/points.geojson');
+    assert.equal(map.isSourceLoaded('ready'), true);
+    assert.equal(map.isSourceLoaded('points'), false);
     await wait(150);
     assert.equal(map.areTilesLoaded(), false);
     assert.equal(map.loaded(), false);
@@ -292,6 +337,62 @@ test('URL GeoJSON updates resume idle after their data arrives', async () => {
     while (!idles && Date.now() < deadline) await wait(10);
     assert.equal(idles, 1, 'a source-only update starts a new idle cycle');
     assert.equal(map.loaded(), true);
+    assert.equal(map.isSourceLoaded('points'), true);
+    map.removeSource('ready');
+    assert.equal(map.isSourceLoaded('ready'), false);
+  } finally { map.remove(); }
+});
+
+for (const pitch of [0, 45]) {
+  test('isSourceLoaded isolates vector tile requests at pitch ' + pitch, async () => {
+    let release;
+    const delayed = new Promise(resolve => { release = resolve; });
+    const document = style();
+    document.sources.base = { type: 'vector', tiles: ['https://base.test/{z}/{x}/{y}'] };
+    const { map, requests } = createMap({ style: document, center: [0, 0], zoom: 0, pitch,
+      fetch(url) {
+        requests.push(url);
+        return url.startsWith('https://extra.test/') ? delayed : response(roadTile());
+      }
+    });
+    try {
+      await map.once('load');
+      const deadline = Date.now() + 2000;
+      while ((!requests.some(url => url.startsWith('https://extra.test/')) || !map.isSourceLoaded('base')) && Date.now() < deadline) await wait(5);
+      assert.ok(requests.some(url => url.startsWith('https://extra.test/')));
+      assert.equal(map.isSourceLoaded('base'), true);
+      assert.equal(map.isSourceLoaded('places'), true, 'inline GeoJSON without a layer');
+      assert.equal(map.isSourceLoaded('extra'), false);
+      release(response(roadTile()));
+      await map.once('idle');
+      assert.equal(map.isSourceLoaded('extra'), true);
+    } finally { map.remove(); }
+  });
+}
+
+test('isSourceLoaded distinguishes raster sources while their images decode', async t => {
+  const images = [];
+  t.mock.method(documentNode, 'createElement', tag => {
+    const node = new Node(tag, documentNode);
+    if (tag === 'img') images.push(node);
+    return node;
+  });
+  const { map } = createMap({ style: { version: 8, sources: {}, layers: [] } });
+  try {
+    await map.once('load');
+    for (const id of ['a', 'b']) {
+      map.addSource(id, { type: 'raster', tiles: ['/' + id + '/{z}/{x}/{y}'], maxzoom: 0 });
+      map.addLayer({ id, type: 'raster', source: id });
+    }
+    const deadline = Date.now() + 2000;
+    while (images.length < 2 && Date.now() < deadline) await wait(5);
+    assert.equal(images.length, 2);
+    assert.equal(map.isSourceLoaded('a'), false);
+    images.find(image => image.src.startsWith('/a/')).onload();
+    assert.equal(map.isSourceLoaded('a'), true);
+    assert.equal(map.isSourceLoaded('b'), false);
+    images.find(image => image.src.startsWith('/b/')).onload();
+    assert.equal(map.isSourceLoaded('b'), true);
   } finally { map.remove(); }
 });
 

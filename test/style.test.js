@@ -374,6 +374,39 @@ test('places symbols like MapLibre: top layer first, anchors, fonts and wrapping
 });
 
 for (const pitch of [0, 55]) {
+  test('symbol queries follow visible text and optional icons at pitch ' + pitch, async () => {
+    const center = [10, 5];
+    const style = { version: 8, sources: { places: { type: 'geojson', data: {
+      type: 'Feature', id: 17, properties: { name: 'Rathaus' }, geometry: { type: 'Point', coordinates: center }
+    } } }, layers: [
+      { id: 'hidden', type: 'symbol', source: 'places', layout: { 'text-field': 'hidden', 'text-size': 20 } },
+      { id: 'pin', type: 'symbol', source: 'places', layout: {
+        'icon-image': 'pin', 'icon-offset': [50, 0], 'icon-rotate': 90,
+        'text-field': 'hidden too', 'text-size': 20, 'text-optional': true
+      } },
+      { id: 'name', type: 'symbol', source: 'places', layout: { 'text-field': ['get', 'name'], 'text-size': 20 } }
+    ] };
+    const { map, layer, context } = setup(style, roads, { zoom: 12, pitch, center }, { tiles: false });
+    try {
+      layer.addImage('pin', { width: 16, height: 16, data: new Uint8ClampedArray(1024) });
+      await wait();
+      const ids = (geometry, options) => layer.queryRenderedFeatures(geometry, { radius: 0, ...options }).map(hit => hit.layer.id);
+      assert.deepEqual(context.ops.filter(op => op.op === 'text').map(op => op.text), ['Rathaus']);
+      assert.deepEqual(ids([256, 256]), ['name'], 'colliding labels are not selectable');
+      assert.deepEqual(ids([[284, 255], [286, 257]]), ['name'], 'a box over the end of the word hits');
+      assert.deepEqual(ids([256, 306]), ['pin'], 'only the icon survives the text collision');
+      assert.deepEqual(ids([306, 256]), [], 'the icon offset rotates with the image');
+      assert.deepEqual(ids([256, 281]), [], 'the gap between icon and text is empty');
+      assert.deepEqual(ids(), ['name', 'pin'], 'whole-view results follow style order');
+      assert.deepEqual(ids(undefined, { layers: ['hidden'] }), []);
+      assert.deepEqual(ids(undefined, { filter: ['==', ['get', 'name'], 'Other'] }), []);
+      layer.setLayoutProperty('name', 'visibility', 'none');
+      await wait();
+      assert.deepEqual(ids([256, 256]), ['pin'], 'a new frame replaces the previous placements');
+      assert.deepEqual(ids(), ['pin'], 'one result for a symbol with both icon and text');
+    } finally { layer.destroy(); map.destroy(); }
+  });
+
   test('Bayern-style text rotation preserves point anchors, wrapping and independent icons at pitch ' + pitch, async () => {
     const style = { version: 8, sources: { places: { type: 'geojson', data: { type: 'Feature', properties: {
       name: 'Ein langer Ortsname hier', rotation: 37
@@ -400,6 +433,20 @@ for (const pitch of [0, 55]) {
   });
 }
 
+test('callback symbol queries respect collisions and distinguish wrapped worlds', async () => {
+  const data = tile({ place: ['first', 'second'].map(name => ({
+    type: 1, commands: [9, zz(2048), zz(2048)], props: { name }
+  })) });
+  const style = (_, feature) => ({ type: 'symbol', text: feature.properties.name, size: 20 });
+  const { map, layer } = setup(style, data, { zoom: 0 });
+  try {
+    await wait();
+    const names = geometry => layer.queryRenderedFeatures(geometry, { layers: ['place'] }).map(hit => hit.properties.name);
+    assert.deepEqual(names([256, 256]), ['first']);
+    assert.deepEqual(names([[273, 255], [275, 257]]), ['first']);
+  } finally { layer.destroy(); map.destroy(); }
+});
+
 test('rotated point-label collisions use the rotated anchor rectangle', async () => {
   const style = { version: 8, sources: { places: { type: 'geojson', data: { type: 'Point', coordinates: [.001, .001] } } }, layers: [
     { id: 'lower', type: 'symbol', source: 'places', layout: { 'text-field': 'lower', 'text-size': 20, 'text-offset': [-.5, 1.5] } },
@@ -411,6 +458,8 @@ test('rotated point-label collisions use the rotated anchor rectangle', async ()
     const text = context.ops.filter(op => op.op === 'text').map(op => op.text);
     assert.ok(text.includes('ALPHA'));
     assert.ok(!text.includes('lower'), 'a lower-priority label cannot overlap the rotated text');
+    assert.deepEqual(layer.queryRenderedFeatures([246, 290]).map(hit => hit.layer.id), ['upper']);
+    assert.deepEqual(layer.queryRenderedFeatures([286, 266]), [], 'no hit where unrotated text would have been');
   } finally { layer.destroy(); map.destroy(); }
 });
 

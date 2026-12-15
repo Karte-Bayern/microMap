@@ -23,6 +23,13 @@ together with `geojson`, `raster`, `pmtiles` and `export`. See the
 
 ## Vector tiles
 
+The vector layer and MapLibre-shaped map accept `maxCacheTiles` (default
+512 entries) and `maxCacheBytes` (default 32 MiB of tile payload). Both
+limits protect the visible working set even if it exceeds the budget.
+Empty 404 tiles count as entries. Synthetic GeoJSON tiles are discarded
+when no longer needed. `getRenderStats()` on the vector layer reports
+`cachedTiles`, `cachedBytes` and the separate bounded error count `failedTiles`.
+
 ```js
 import microMap from '@karte.bayern/micromap';
 import vector from '@karte.bayern/micromap/vector';

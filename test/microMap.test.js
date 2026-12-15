@@ -258,6 +258,32 @@ test('bearing and pitch keep camera math, markers and lifecycle events aligned',
   map.destroy();
 });
 
+test('pitch limits apply at construction, to gestures and after changes to either bound', () => {
+  const { map, container } = createMap({ minPitch: 25, pitch: 10, maxPitch: 50, tiles: false });
+  try {
+    assert.equal(map.getPitch(), 25);
+    assert.equal(map.getCameraState().minPitch, 25);
+    const pitches = [];
+    map.on('pitch', event => pitches.push(event.pitch));
+    map.setMinPitch(30).setPitch(2);
+    assert.equal(map.getPitch(), 30);
+    map.setPitch(40);
+    container.dispatch('pointerdown', { pointerId: 1, button: 2, buttons: 2, clientX: 100, clientY: 100 });
+    container.dispatch('pointermove', { pointerId: 1, buttons: 2, clientX: 100, clientY: 240 });
+    container.dispatch('pointerup', { pointerId: 1, button: 2, clientX: 100, clientY: 240 });
+    assert.equal(map.getPitch(), 30);
+    assert.deepEqual(pitches, [30, 40, 30]);
+    map.setMaxPitch(20);
+    assert.equal(map.getPitch(), 20);
+    assert.equal(map.getMinPitch(), 20);
+    map.setMinPitch(90);
+    assert.equal(map.getMinPitch(), 20);
+    map.setMinPitch(null).setMaxPitch(null).setPitch(0);
+    assert.equal(map.getPitch(), 0);
+    assert.equal(map.getMaxPitch(), 60);
+  } finally { map.destroy(); }
+});
+
 test('the perspective camera is exact at pitch 0 and inverts itself when tilted', () => {
   const flat = microMap.createCamera({ width: 800, height: 600, bearing: 33, pitch: 0 });
   const point = flat.project(120, -45);
