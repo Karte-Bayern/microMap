@@ -1,5 +1,11 @@
 # microMap release history
 
+## 0.4.0
+
+- Index large GeoJSON sources and individual cluster levels with a compact spatial index. Keep small and wide queries linear.
+- Build the existing standalone vector renderer from separate ES modules in `src/vector/`. Decoder, expressions, layout, drawing, cache, source processing and feature queries can be tested independently.
+- Run offline pixel checks and reproducible panning benchmarks in Chromium on CI. The JSON report includes browser, device scale, fixture, median and p95.
+
 ## 0.3.1
 
 - Bound vector cache entries independently of bytes. Discard unused synthetic tiles and allow evicted empty tiles to be fetched again. The current view stays protected.

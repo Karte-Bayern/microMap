@@ -3,6 +3,7 @@ import { gzipSync } from 'node:zlib';
 import { Script } from 'node:vm';
 import { build as bundle, transform } from 'esbuild';
 import { minify } from 'terser';
+import { vectorScript } from './vector-build.mjs';
 import { mkdir } from 'node:fs/promises';
 
 const packageUrl = new URL('../package.json', import.meta.url);
@@ -180,6 +181,13 @@ const builds = [
 
 const report = {};
 let failed = false;
+const vector = builds.find(item => item.name === 'vector');
+const generated = await vectorScript(packageJson.version);
+if (checkOnly) {
+  if (await readFile(vector.sourceUrl, 'utf8') !== generated) {
+    throw new Error('lib/microMap.vector.js is out of date. Run npm run build.');
+  }
+} else await writeFile(vector.sourceUrl, generated);
 for (const build of builds) {
   const source = await readFile(build.sourceUrl, 'utf8');
   // Extra compression on the largest standalone script keeps the transfer

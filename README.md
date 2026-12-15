@@ -9,7 +9,7 @@ A lightweight, dependency-free JavaScript map library with a **MapLibre-shaped
 API for a documented subset of MapLibre GL JS**. It renders MapLibre style
 documents (vector, GeoJSON and raster sources, sprites, expressions) with a
 real perspective camera, 3D buildings, markers, popups and controls — in about
-127 KB (min+gzip) for the general-purpose bundle, or from 16 KB for a raster-only map. MIT
+130 KB (min+gzip) for the general-purpose bundle, or from 16 KB for a raster-only map. MIT
 licensed.
 
 ```js
@@ -50,9 +50,9 @@ map.on('load', () => {
 - **Typed.** TypeScript declarations for the core, the MapLibre API and the
   bundle are included.
 
-| | microMap 0.3 | MapLibre GL JS 6 |
+| | microMap 0.4 | MapLibre GL JS 6 |
 | --- | --- | --- |
-| Download (min+gzip, general-purpose bundle) | ~127 KB | ~156 KB (main + worker) |
+| Download (min+gzip, general-purpose bundle) | ~130 KB | ~156 KB (main + worker) |
 | Raster-only map | ~16 KB | ~156 KB |
 | Runtime dependencies | none | several |
 | Rendering | Canvas 2D tiles, CSS 3D compositing, WebGL for buildings | WebGL / WebGPU |
@@ -102,6 +102,7 @@ attribution; the map shows the attribution of the sources a style uses.
 - [Data formats](docs/modules.md#data-formats) — TopoJSON, OSM/Overpass and GeoJSON Text Sequences imports
 - [OSM and Bayern sources](docs/modules.md#osm-and-bayern-sources) — official tile presets, OSM/Overpass imports and a combined demo
 - [Demos](https://github.com/Karte-Bayern/microMap/tree/main/demo)
+- [Offline browser checks and benchmarks](docs/benchmarks.md)
 
 ## Development
 
@@ -116,8 +117,11 @@ make serve
 `npm run check` regenerates the release bundles, verifies their size budgets,
 runs the tests, type-checks the declarations and installs the packed tarball.
 The generated all-in-one files under `dist/` are created for the package build
-and are not part of the source repository. After editing `lib/`, run
-`npm run build`. For rendering or interaction changes also open the relevant
+and are not part of the source repository. Edit vector renderer sources in
+`src/vector/*.mjs`. The build generates `lib/microMap.vector.js` for script
+and CommonJS users. After editing modules run `npm run build`. Use
+`npm run check:browser` for local Canvas pixel checks and pan benchmarks.
+For rendering or interaction changes also open the relevant
 `test/` or `demo/` page in a browser: automated tests use simulated DOM and
 Canvas APIs and verify behaviour, not pixels.
 Test files run serially so their simulated animation timers do not compete

@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>microMap GeoJSON pan benchmark</title>
+<style>
+  body { margin: 20px; font: 15px system-ui, sans-serif; color: #233948; }
+  #map { width: 768px; height: 512px; background: #eaf0f3; }
+</style>
+<h1>GeoJSON pan benchmark</h1>
+<p>Fixed camera path and synthetic data. Keep this tab visible until the report appears.</p>
+<div id="map"></div>
+<pre id="result" role="status">RUNNING</pre>
+<script src="../lib/microMap.min.js"></script>
+<script src="../lib/microMap.vector.min.js"></script>
+<script type="module">
+  const result = document.querySelector('#result');
+  const zoom = 8, step = 256, perStrip = 320, warmup = 4, samples = 24;
+  const seed = 20261215;
+  const probeY = strip => strip % 2 ? 32 : 480;
+
+  // Each camera step replaces one third of the visible points. Generate the
+  // same corridor in every run before adding the optional distant points.
+  function fixture(map, distant) {
+    let state = seed;
+    const random = () => (state = (Math.imul(state, 1664525) + 1013904223) >>> 0) / 2 ** 32;
+    const features = [];
+    function point(coordinates) {
+      features.push({ type: 'Feature', id: features.length, properties: {}, geometry: { type: 'Point', coordinates } });
+    }
+    for (let strip = 0; strip < 3 + warmup + samples; strip++) {
+      point(map.unproject([strip * step + step / 2, probeY(strip)]));
+      for (let i = 1; i < perStrip; i++) {
+        point(map.unproject([strip * step + 16 + 224 * random(), 64 + 384 * random()]));
+      }
+    }
+    for (let i = 0; i < distant; i++) point([-170 + 140 * random(), -70 + 140 * random()]);
+    return { type: 'FeatureCollection', features };
+  }
+
+  function summarize(values) {
+    if (values.length !== samples || !values.every(value => Number.isFinite(value) && value >= 0)) {
+      throw new Error('Invalid timing samples');
+    }
+    const sorted = [...values].sort((a, b) => a - b);
+    const median = (sorted[Math.floor((samples - 1) / 2)] + sorted[Math.floor(samples / 2)]) / 2;
+    return { median: +median.toFixed(3), p95: +sorted[Math.ceil(samples * .95) - 1].toFixed(3) };
+  }
+
+  async function measure(type, distant) {
+    const map = microMap('#map', { tiles: false, center: [0, 0], zoom, tileSize: 512, zoomAnimation: false });
+    try {
+      const data = fixture(map, distant);
+      const paint = type === 'circle' ? { 'circle-radius': 4, 'circle-color': '#175991' } : { 'heatmap-radius': 16 };
+      const layer = microMapVector(map, { tiles: false, worker: false, tileBuffer: 0, maxDpr: 1,
+        style: { version: 8, sources: { points: { type: 'geojson', data } },
+          layers: [{ id: 'points', type, source: 'points', paint }] }
+      });
+      const ctx = layer.getCanvas().getContext('2d');
+      const render = [], latency = [];
+      const lonStep = step * 360 / map.getCameraState().worldSize;
+      for (let i = 0; i <= warmup + samples; i++) {
+        const before = layer.getRenderStats().frames;
+        const start = performance.now();
+        map.setCenter([i * lonStep, 0]);
+        do {
+          await new Promise(requestAnimationFrame);
+          if (performance.now() - start > 10000) throw new Error(type + ' pan did not settle');
+        } while (!layer.areTilesLoaded());
+        const stats = layer.getRenderStats();
+        // The middle strip has one isolated point, alternating between the
+        // top and bottom. Force rasterisation and detect stale or blank frames.
+        const y = probeY(i + 1);
+        const alpha = ctx.getImageData(384, y, 1, 1).data[3];
+        const elapsed = performance.now() - start;
+        if (stats.frames <= before || !alpha || ctx.getImageData(384, 512 - y, 1, 1).data[3]) {
+          throw new Error(`${type} pan ${i} did not paint the expected pixels`);
+        }
+        if (i > warmup) {
+          render.push(stats.renderMs);
+          latency.push(elapsed);
+        }
+      }
+      return { type, distant, total: data.features.length, visible: 3 * perStrip,
+        renderMs: summarize(render), panToPixelMs: summarize(latency) };
+    } finally {
+      map.destroy();
+    }
+  }
+
+  try {
+    const scenarios = [];
+    for (const type of ['circle', 'heatmap']) {
+      for (const distant of [0, 25000]) {
+        result.textContent = `Running ${type} with ${distant} distant points…`;
+        scenarios.push(await measure(type, distant));
+      }
+    }
+    result.textContent = JSON.stringify({ seed, zoom, step, warmup, samples, size: [768, 512], dpr: 1, scenarios }, null, 2);
+    document.title = 'PASS: GeoJSON pan benchmark';
+  } catch (error) {
+    result.textContent = 'FAIL ' + (error.stack || String(error));
+    document.title = 'FAIL: GeoJSON pan benchmark';
+  }
+</script>
+</html>

@@ -1,6 +1,6 @@
 {
   "name": "@karte.bayern/micromap",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "description": "The open-source map engine of Karte.Bayern: lightweight, dependency-free web maps with a MapLibre-shaped API, vector and raster rendering, GeoJSON and UI modules.",
   "main": "lib/microMap.js",
   "browser": "lib/microMap.js",
@@ -117,6 +117,8 @@
     "docs/reference.md",
     "docs/modules.md",
     "docs/maplibre.md",
+    "docs/benchmarks.md",
+    "CHANGELOG.md",
     "LICENSE"
   ],
   "scripts": {
@@ -127,10 +129,12 @@
     "check:package": "node tools/check-package.mjs",
     "prepack": "npm run build",
     "prepublishOnly": "npm run check",
-    "check:types": "tsc -p types/tsconfig.json"
+    "check:types": "tsc -p types/tsconfig.json",
+    "check:browser": "node tools/browser-check.mjs"
   },
   "devDependencies": {
     "esbuild": "0.28.2",
+    "playwright": "1.65.1",
     "terser": "5.46.0",
     "typescript": "7.0.2"
   },

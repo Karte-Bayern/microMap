@@ -189,6 +189,13 @@ same run type, style, viewport and cache conditions when evaluating a change.
 
 ## GeoJSON
 
+The style renderer indexes projected features in groups of 32 for sources
+with at least 512 features. It builds the index on replacement of the data
+or on first use of a cluster level. Small sources and wide queries use
+linear scans. The index preserves input order and includes features crossing
+tile boundaries. This optimization concerns Style v8 sources. The following
+module draws independent overlays.
+
 ```js
 import geojson from '@karte.bayern/micromap/geojson';
 
